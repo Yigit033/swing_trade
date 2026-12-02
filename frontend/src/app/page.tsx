@@ -289,6 +289,16 @@ export default function DashboardPage() {
 
       {regime && regime.entries?.strategy === "GRW" && regime.regime !== "UNKNOWN" && <GrwScanCard regime={regime} />}
 
+      {s && s.total_trades === 0 && openTrades.length === 0 && (
+        <div className="glass-card" style={{ padding: "12px 18px", marginBottom: 16, fontSize: "0.82rem", color: "var(--text-secondary)", lineHeight: 1.6 }}>
+          <strong style={{ color: "var(--text-primary)" }}>Neden hepsi sıfır?</strong> Aşağıdaki sayılar yalnız ana kuralın (büyüme + kırılım)
+          sanal hesabıdır. Bu hesap 28 Kasım 2026&apos;da açıldı ve piyasa o günden beri yükselişte (BULL) olmadığı için henüz hiç işlem yapmadı;
+          sıfırlar arıza değil, &quot;henüz alım yok&quot; demektir. Eski kuralların geçmiş işlemleri{" "}
+          <a href="/performance" style={{ color: "var(--accent)", fontWeight: 600 }}>Performance</a> sayfasında
+          &quot;Eski kurallar&quot; ve &quot;H6S&quot; sekmelerinde duruyor.
+        </div>
+      )}
+
       {/* Metrics */}
       <div className="metrics-grid">
         <MetricCard
