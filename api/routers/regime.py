@@ -37,6 +37,20 @@ def entry_status(strategy: str, market_regime: Optional[str], loop_policy) -> di
     return out
 
 
+_SCAN_FIELDS = ("asof", "finished_at", "candidates", "fetched", "current_bar", "vce", "in_pool", "hits", "regime",
+                "deferred", "error", "tickers")
+
+
+def _grw_scans(limit: int = 10) -> list:
+    """Ana kuralın son seans taramaları (en yeni önce): huni sayıları + kırılım veren hisseler ve akıbetleri."""
+    try:
+        from api import grw_scan_log
+        return [{k: r.get(k) for k in _SCAN_FIELDS if k in r} for r in grw_scan_log.recent(limit)]
+    except Exception:
+        logger.exception("GRW scan log unavailable")
+        return []
+
+
 def _entries(market_regime: Optional[str]) -> Optional[dict]:
     """Ana sayfadaki "alım açık mı" satırı. Hata rejim yanıtını bozmasın → None."""
     try:
@@ -45,6 +59,8 @@ def _entries(market_regime: Optional[str]) -> Optional[dict]:
         settings = load_settings()
         out = entry_status(settings.auto_scan.strategy, market_regime, settings.backtest_loop)
         out["auto_scan_enabled"] = bool(settings.auto_scan.enabled)
+        if out["strategy"] == "GRW":
+            out["scans"] = _grw_scans()
         return out
     except Exception:
         logger.exception("Entry status unavailable")
@@ -103,6 +119,7 @@ def get_current_regime():
         "ma200": result.get("ma200"),
         "vix": result.get("vix"),
         "spy_5d_return": result.get("spy_5d_return"),
+        "bull_days_5": result.get("bull_days_5"),
         "detected_at": sampled_at,
         "live": True,
         "entries": _entries(result["regime"]),

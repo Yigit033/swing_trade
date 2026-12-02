@@ -65,11 +65,6 @@ def regime_from_spy_close(close: pd.Series, vix_last: Optional[float] = None) ->
             "vix": round(vix_val, 2),
         }
 
-        if vix_val > 30:
-            result["regime"] = "BEAR"
-            result["confidence"] = "CONFIRMED"
-            return result
-
         ma50_series = close.rolling(50).mean()
         ma200_series = close.rolling(200).mean() if has_ma200 else ma50_series
 
@@ -79,6 +74,14 @@ def regime_from_spy_close(close: pd.Series, vix_last: Optional[float] = None) ->
 
         bull_days = int(((last_5_close > last_5_ma50) & (last_5_close > last_5_ma200)).sum())
         bear_days = int((last_5_close < last_5_ma200).sum())
+        # Ekrana: "yükseliş (BULL) için son 5 kapanışın en az 4'ü iki ortalamanın da üstünde olmalı — şu an kaçı?"
+        result["bull_days_5"] = bull_days
+        result["bear_days_5"] = bear_days
+
+        if vix_val > 30:
+            result["regime"] = "BEAR"
+            result["confidence"] = "CONFIRMED"
+            return result
 
         if bull_days >= 4:
             result["regime"] = "BULL"

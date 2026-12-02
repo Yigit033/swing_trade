@@ -366,6 +366,8 @@ export interface RegimeData {
     ma200?: number;
     vix?: number;
     spy_5d_return?: number;
+    /** Son 5 kapanışın kaçı hem 50 hem 200 günlük ortalamanın üstünde (BULL için ≥ 4). */
+    bull_days_5?: number | null;
     detected_at?: string;
     /** Present when regime is UNKNOWN (e.g. rate limit, insufficient data). */
     detect_error?: string;
@@ -382,7 +384,24 @@ export interface RegimeData {
         status: "BLOCKED" | "LIMITED" | "OPEN" | "UNKNOWN";
         max_open?: number;
         auto_scan_enabled?: boolean;
+        /** Ana kuralın (GRW) son seans taramaları, en yeni önce. */
+        scans?: GrwScan[];
     } | null;
+}
+
+export interface GrwScan {
+    asof: string;                          // taranan seans (kapanış günü)
+    finished_at?: string;
+    candidates?: number;                   // Finviz ön elemesinden geçen büyük hisse
+    fetched?: number;
+    current_bar?: number;
+    vce?: number;                          // sıkışma sonrası hacimli kırılım
+    in_pool?: number;                      // + büyük ve likit
+    hits?: number;
+    regime?: string;
+    deferred?: string | null;
+    error?: string | null;
+    tickers?: { ticker: string; close: number; ret_12m: number; outcome: string }[];
 }
 
 export const getCurrentRegime = (): Promise<RegimeData> =>

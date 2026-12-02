@@ -178,10 +178,16 @@ def run_daily_maintenance(force: bool = False) -> dict:
         us = settings.auto_scan
         if not us.enabled:
             result["scan"] = "disabled"
-        elif _last_run_session == session and not force:
+        elif not force and (_last_run_session == session or session_already_auto_scanned(session)):
             result["scan"] = "already_ran_session"
-        elif session_already_auto_scanned(session) and not force:
-            result["scan"] = "already_ran_session"
+            # Eski kuralların taraması bu seansı kapsıyor ama ana kural (GRW) ertelendiyse / çöktüyse yalnız onu
+            # yeniden dene — yoksa o seansın kırılımları sessizce kaybolur (api/grw_scan_log).
+            if getattr(us, "strategy", None) == "GRW":
+                from api import grw_scan_log
+                if grw_scan_log.needs_retry(session.isoformat()):
+                    run = _grw_and_log(tracker, us)
+                    result["scan"] = "grw_retry"
+                    result["grw"] = run.get("deferred") or run.get("error") or "ran"
         else:
             status = _run_auto_scan_once()
             result["scan"] = status
@@ -235,13 +241,24 @@ def _run_auto_scan_once() -> str:
 
     tracker = get_paper_tracker()
     if us.strategy == "GRW":
-        try:
-            _auto_track_grw(tracker, us)
-        except Exception:
-            logger.exception("Auto-scan GRW failed")       # eski kurallar yine çalışsın
+        _grw_and_log(tracker, us)                       # fırlatmaz → eski kurallar yine çalışır
     if us.strategy == "LEGACY" or us.legacy_control:
         _auto_track_legacy(tracker, settings, us, result, signals)
     return "ran"
+
+
+def _grw_and_log(tracker, us) -> dict:
+    """Ana kuralı çalıştır ve seans sonucunu tarama günlüğüne yaz (ekran + erteleme yeniden denemesi). Fırlatmaz."""
+    from api import grw_scan_log
+
+    try:
+        out = _auto_track_grw(tracker, us)
+    except Exception as e:
+        logger.exception("Auto-scan GRW failed")
+        out = dict(asof=last_completed_session().isoformat(), error=f"{e.__class__.__name__}: {e}"[:300])
+    out["finished_at"] = datetime.now(timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z")
+    grw_scan_log.record(out)
+    return out
 
 
 def _auto_track_grw(tracker, us) -> dict:
@@ -252,6 +269,9 @@ def _auto_track_grw(tracker, us) -> dict:
     Stop = max(kırılım gününün dibi, giriş − %8) açılışta kesinleşir; adet sinyal günü kapanışıyla hesaplanır
     (emir açılıştan önce girilebilsin diye — lab açılış fiyatıyla boyutlar). Nakit sınırı, kaldıraç yok.
     Kendi sanal hesabı ('GRW'): başlangıç + kapanmış GRW işlemlerinin maliyet ve ücret sonrası sonucu.
+
+    Dönüş ``tickers``: kırılım veren her hisse ve akıbeti (ADDED / NOT_BULL / GROWTH_FAIL / NO_GROWTH_DATA /
+    TICKER_BUSY / NO_CASH / NO_STOP_DISTANCE / ENTRY_WINDOW / NOT_CREATED / DEFERRED) — ekrandaki huni için.
     """
     from swing_trader.paper_trading.costs import account_equity, commission_usd, round_trip_cost_pct
     from swing_trader.paper_trading.risk_rules import loss_streak_active
@@ -269,18 +289,26 @@ def _auto_track_grw(tracker, us) -> dict:
         return dict(out, deferred=stats["error"])
     hits = sorted(res.get("hits") or [], key=lambda h: -float(h.get("key") or 0))
     out["hits"] = len(hits)
+    fate = {h["ticker"]: "DEFERRED" for h in hits}
+
+    def done(**kw):
+        tick = [dict(ticker=h["ticker"], close=round(float(h["close"]), 2), ret_12m=round(float(h.get("key") or 0), 4),
+                     outcome=fate[h["ticker"]]) for h in hits]
+        return dict(out, tickers=tick, **kw)
+
     if not hits:
         logger.info("Auto-scan GRW: no breakout in the pool (%s)", out)
-        return out
+        return done()
     reg = _regime_on(src.fetch_bars({"SPY", "^VIX"}, asof - timedelta(days=400), asof), "SPY", asof)
     if reg is None:
         logger.warning("Auto-scan GRW: SPY bar for %s not available yet — deferred to next run", asof)
-        return dict(out, deferred="SPY_BAR_MISSING")
+        return done(deferred="SPY_BAR_MISSING")
     regime = str(reg.get("regime", "UNKNOWN")).upper()
     out["regime"] = regime
     if regime != p["buy_regime"]:
         logger.info("Auto-scan GRW: SPY regime %s — %d hit(s), no entries", regime, len(hits))
-        return out
+        fate.update({t: "NOT_BULL" for t in fate})
+        return done()
     start = float(us.portfolio_value)
     try:
         closed = [t for t in (tracker.storage.get_closed_trades(limit=100_000, user_id=None) or [])
@@ -295,39 +323,45 @@ def _auto_track_grw(tracker, us) -> dict:
     out.update(equity=account, risk_pct=round(100 * risk, 2))
     held = tracker.storage.active_notional_for_owner(None, strategy="GRW")
     added, skipped = [], []
+
+    def skip(ticker, why):
+        skipped.append((ticker, why))
+        fate[ticker] = why
+
     for h in hits:
         ticker, price, low = h["ticker"], float(h["close"]), float(h["low"])
         if tracker.storage.check_duplicate(ticker, user_id=None, strategy="GRW"):
-            skipped.append((ticker, "TICKER_BUSY"))
+            skip(ticker, "TICKER_BUSY")
             continue
         try:
             g = src.growth_check(ticker, asof)
         except Exception as e:                    # SEC'e ulaşılamadı → yanlış "veri yok" deme, sonraki koşuya bırak
             logger.warning("Auto-scan GRW: growth check failed for %s: %s — deferred", ticker, e)
-            return dict(out, added=added, skipped=skipped, deferred="SEC_UNAVAILABLE")
+            return done(added=added, skipped=skipped, deferred="SEC_UNAVAILABLE")
         if not g.get("known") or not g.get("ok"):
-            skipped.append((ticker, "GROWTH_FAIL" if g.get("known") else "NO_GROWTH_DATA"))
+            skip(ticker, "GROWTH_FAIL" if g.get("known") else "NO_GROWTH_DATA")
             continue
         stop_dist = (price - max(low, (1 - p["max_stop"]) * price)) / price if price > 0 else 0.0
         if stop_dist <= 0:
-            skipped.append((ticker, "NO_STOP_DISTANCE"))
+            skip(ticker, "NO_STOP_DISTANCE")
             continue
         size = int(min(p["max_frac"] * account, risk * account / stop_dist) / price)
         need = size * price
         if size < 1 or held + need > account:
-            skipped.append((ticker, "NO_CASH"))
+            skip(ticker, "NO_CASH")
             continue
         tid = tracker.add_trade_from_signal(dict(
             ticker=ticker, entry_price=price, date=asof.isoformat(), position_size=size, signal_low=low,
             strategy="GRW", regime=regime), None)
         if tid > 0:
             added.append(ticker)
+            fate[ticker] = "ADDED"
             held += need
         else:
-            skipped.append((ticker, {-1: "TICKER_BUSY", -3: "ENTRY_WINDOW"}.get(tid, "NOT_CREATED")))
+            skip(ticker, {-1: "TICKER_BUSY", -3: "ENTRY_WINDOW"}.get(tid, "NOT_CREATED"))
     logger.info("Auto-scan GRW (%s, risk %.2f%%): %d added %s, skipped %s, held $%.0f of $%.0f",
                 regime, 100 * risk, len(added), added, skipped, held, account)
-    return dict(out, added=added, skipped=skipped)
+    return done(added=added, skipped=skipped)
 
 
 def _auto_track_legacy(tracker, settings, us, result, signals) -> None:

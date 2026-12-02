@@ -120,7 +120,7 @@ export default function Sidebar({ isOpen = false, onClose, isMobile = false, col
             <div className="sidebar-footer">
                 {!isCollapsed && (
                     <div style={{ fontSize: "0.7rem", color: "var(--text-muted)", marginBottom: supabase ? 8 : 0 }}>
-                        SmallCap Momentum v2.1
+                        Swing Trade · sanal hesap
                     </div>
                 )}
                 {supabase && (

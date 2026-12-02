@@ -1,6 +1,6 @@
 "use client";
 import { usePerformance, usePending, useRegime } from "@/hooks/useApi";
-import type { Trade } from "@/lib/api";
+import type { GrwScan, RegimeData, Trade } from "@/lib/api";
 import { StrategyBadge } from "@/components/StrategyBadge";
 import { TrendingUp, TrendingDown, Activity, Clock, Target } from "lucide-react";
 
@@ -64,6 +64,86 @@ function fmtDate(d?: string | null) {
   return d.slice(0, 10);
 }
 
+const OUTCOME: Record<string, { text: string; color: string }> = {
+  ADDED: { text: "alındı", color: "var(--green)" },
+  NOT_BULL: { text: "piyasa şartı yok → alınmadı", color: "var(--yellow)" },
+  GROWTH_FAIL: { text: "büyüme şartı yok", color: "var(--text-muted)" },
+  NO_GROWTH_DATA: { text: "büyüme verisi yok", color: "var(--text-muted)" },
+  TICKER_BUSY: { text: "zaten elde", color: "var(--text-muted)" },
+  NO_CASH: { text: "nakit yetmedi", color: "var(--text-muted)" },
+  NO_STOP_DISTANCE: { text: "stop hesaplanamadı", color: "var(--text-muted)" },
+  ENTRY_WINDOW: { text: "giriş saati geçti", color: "var(--red)" },
+  NOT_CREATED: { text: "kayıt açılamadı", color: "var(--red)" },
+  DEFERRED: { text: "ertelendi, yeniden denenecek", color: "var(--yellow)" },
+};
+
+/** Ana kural (GRW) ne buldu: piyasa şartına ne kadar uzağız + son seansların hunisi ve kırılım veren hisseler. */
+function GrwScanCard({ regime }: { regime: RegimeData }) {
+  const scans = regime.entries?.scans ?? [];
+  const bd = regime.bull_days_5;
+  const ma50 = regime.ma50 ?? 0, ma200 = regime.ma200 ?? 0, spy = regime.spy_price ?? 0;
+  const gap50 = ma50 > 0 && spy > 0 ? (spy / ma50 - 1) * 100 : null;
+  const bull = regime.regime === "BULL";
+  return (
+    <div className="glass-card" style={{ padding: "16px 22px", marginBottom: 20 }}>
+      <h2 style={{ margin: "0 0 10px", fontSize: "1rem", fontWeight: 700 }}>Ana kural ne buldu? (büyüme + kırılım)</h2>
+      <div style={{ fontSize: "0.8rem", color: "var(--text-secondary)", lineHeight: 1.6, marginBottom: 12 }}>
+        <b>Piyasa şartı:</b> alım için SPY&apos;ın son 5 kapanışının en az 4&apos;ü hem 50 günlük ({ma50 ? ma50.toFixed(0) : "—"})
+        hem 200 günlük ({ma200 ? ma200.toFixed(0) : "—"}) ortalamanın üstünde olmalı.{" "}
+        {bd != null && (
+          <span style={{ color: bull ? "var(--green)" : "var(--yellow)", fontWeight: 600 }}>
+            Şu an {bd}/5{bull ? " — şart sağlanıyor, alım açık." : "."}
+          </span>
+        )}
+        {!bull && gap50 != null && (
+          <> SPY {spy.toFixed(0)}: 50 günlük ortalamanın {gap50 < 0 ? `%${Math.abs(gap50).toFixed(1)} altında` : `%${gap50.toFixed(1)} üstünde`}.
+            {" "}Birkaç günlük yükseliş (5 gün {regime.spy_5d_return != null ? `${regime.spy_5d_return >= 0 ? "+" : ""}${regime.spy_5d_return.toFixed(1)}%` : "—"}) tek başına yetmez; kural kalıcı bir yükseliş bekler.</>
+        )}
+      </div>
+      {scans.length === 0 ? (
+        <div style={{ fontSize: "0.8rem", color: "var(--text-muted)" }}>
+          Tarama kaydı henüz yok — ilk kayıt bir sonraki gece taramasında oluşur.
+        </div>
+      ) : (
+        <div style={{ overflowX: "auto" }}>
+          <table className="data-table" style={{ fontSize: "0.78rem", width: "100%" }}>
+            <thead>
+              <tr><th>Seans</th><th>Taranan</th><th>Kırılım</th><th>Hisseler</th></tr>
+            </thead>
+            <tbody>
+              {scans.map((s: GrwScan) => (
+                <tr key={s.asof}>
+                  <td style={{ whiteSpace: "nowrap" }}>{s.asof}</td>
+                  <td>{s.candidates ?? "—"}</td>
+                  <td>{s.error ? "—" : (s.hits ?? 0)}</td>
+                  <td>
+                    {s.error ? <span style={{ color: "var(--red)" }}>tarama hatası</span>
+                      : s.deferred && !(s.tickers?.length) ? <span style={{ color: "var(--yellow)" }}>ertelendi ({s.deferred}), yeniden denenecek</span>
+                      : !(s.tickers?.length) ? <span style={{ color: "var(--text-muted)" }}>kırılım yok</span>
+                      : s.tickers!.map((t) => {
+                        const o = OUTCOME[t.outcome] ?? { text: t.outcome, color: "var(--text-muted)" };
+                        return (
+                          <div key={t.ticker}>
+                            <b>{t.ticker}</b> ${t.close.toFixed(2)} · 12 ay {t.ret_12m >= 0 ? "+" : ""}{(100 * t.ret_12m).toFixed(0)}%
+                            {" · "}<span style={{ color: o.color }}>{o.text}</span>
+                          </div>
+                        );
+                      })}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+      <div style={{ fontSize: "0.72rem", color: "var(--text-muted)", marginTop: 10, lineHeight: 1.5 }}>
+        Kural seçicidir: her gece ~100–400 büyük hisse taranır, sıkışmadan sonra hacimli kırılım veren genelde 0–3 tanedir.
+        Geçmişte yükseliş aylarında ayda ortalama ~6–10 sinyal çıktı, nakit sınırıyla ~4–6&apos;sı alındı. Düşüş dönemlerinde haftalarca alım olmaması kuralın kendisidir, arıza değildir.
+      </div>
+    </div>
+  );
+}
+
 export default function DashboardPage() {
   const { data: perf, isLoading: perfLoading } = usePerformance();
   const { data: pendingCount = 0, isLoading: pendingLoading } = usePending();
@@ -89,7 +169,9 @@ export default function DashboardPage() {
       {/* Header */}
       <div style={{ marginBottom: 28 }}>
         <h1 className="page-title gradient-text">Live Portfolio</h1>
-        <p className="page-subtitle">Real-time position monitor · SmallCap Momentum v2.1</p>
+        <p className="page-subtitle">
+          Sanal hesap · ana kural: {regime?.entries?.strategy === "LEGACY" ? "eski kurallar" : "büyüme + kırılım (GRW)"}
+        </p>
       </div>
 
       {/* Market Regime Banner */}
@@ -204,6 +286,8 @@ export default function DashboardPage() {
         </div>
         );
       })()}
+
+      {regime && regime.entries?.strategy === "GRW" && regime.regime !== "UNKNOWN" && <GrwScanCard regime={regime} />}
 
       {/* Metrics */}
       <div className="metrics-grid">

@@ -282,3 +282,83 @@ def test_auto_scan_grw_defers_when_sec_is_unreachable(monkeypatch):
     tracker, asked = _grw_env(monkeypatch, GRW_HITS, growth={"BAD": RuntimeError("sec 503")})
     auto_scan._run_auto_scan_once()
     assert [c["ticker"] for c in _grw_calls(tracker)] == ["TOP"] and asked == ["TOP", "BAD"]
+
+
+# ── Ana kural tarama günlüğü (api/grw_scan_log): ekran + ertelenen seansı yeniden deneme ─────────────────────
+
+@pytest.fixture(autouse=True)
+def _own_scan_log(tmp_path, monkeypatch):
+    monkeypatch.setenv("GRW_SCAN_LOG_PATH", str(tmp_path / "grw_scan_log.json"))
+
+
+def _log():
+    from api import grw_scan_log
+    return grw_scan_log.recent(50)
+
+
+def test_grw_scan_log_records_breakouts_skipped_by_market_regime(monkeypatch):
+    """Piyasa düşüşteyken de kırılımlar ekrana gelsin: 'hisse bulunamadı' ile 'bulundu ama alınmadı' ayrı şeyler."""
+    _grw_env(monkeypatch, GRW_HITS, regime="BEAR")
+    auto_scan._run_auto_scan_once()
+    (run,) = _log()
+    assert run["regime"] == "BEAR" and run["hits"] == 3 and not run.get("deferred")
+    assert [(t["ticker"], t["outcome"]) for t in run["tickers"]] == [("TOP", "NOT_BULL"), ("BAD", "NOT_BULL"),
+                                                                      ("LOW", "NOT_BULL")]
+    assert run["tickers"][0] == dict(ticker="TOP", close=50.0, ret_12m=1.5, outcome="NOT_BULL") and run["finished_at"]
+
+
+def test_grw_scan_log_records_each_breakout_fate_in_bull(monkeypatch):
+    _grw_env(monkeypatch, GRW_HITS, growth={"BAD": dict(known=True, ok=False)})
+    auto_scan._run_auto_scan_once()
+    assert {t["ticker"]: t["outcome"] for t in _log()[0]["tickers"]} == dict(TOP="ADDED", BAD="GROWTH_FAIL",
+                                                                              LOW="ADDED")
+
+
+def test_grw_crash_is_logged_and_legacy_control_still_runs(monkeypatch):
+    from swing_trader.shadow import sources as shadow_src
+    legacy = [dict(ticker="OLD", entry_price=10.0, position_size=10)]
+    tracker, _ = _grw_env(monkeypatch, GRW_HITS, legacy=legacy, legacy_control=True)
+    monkeypatch.setattr(shadow_src, "grw_hits", lambda asof: 1 / 0)
+    assert auto_scan._run_auto_scan_once() == "ran"
+    assert "ZeroDivisionError" in _log()[0]["error"]
+    assert [c.args[0]["ticker"] for c in tracker.add_trade_from_signal.call_args_list] == ["OLD"]
+
+
+def _maintenance(monkeypatch, session):
+    monkeypatch.setattr(auto_scan, "last_completed_session", lambda now=None: session)
+    monkeypatch.setattr(auto_scan, "session_already_auto_scanned", lambda s, lookback=24: True)
+    return auto_scan.run_daily_maintenance()
+
+
+def test_deferred_grw_session_is_retried_even_though_the_legacy_scan_covered_it(monkeypatch):
+    """Eski tarama seansı kapsadı diye ertelenen GRW kararı kaybolmasın; tamamlanınca bir daha koşmasın."""
+    auto_scan._last_run_session = None
+    tracker, asked = _grw_env(monkeypatch, GRW_HITS, growth={"BAD": RuntimeError("sec 503")})
+    tracker.confirm_pending_trades.return_value = []
+    tracker.update_all_open_trades.return_value = []
+    monkeypatch.setattr(auto_scan, "last_completed_session", lambda now=None: FRIDAY)
+    auto_scan._run_auto_scan_once()
+    assert _log()[0]["deferred"] == "SEC_UNAVAILABLE" and _log()[0]["asof"] == FRIDAY.isoformat()
+    assert {t["ticker"]: t["outcome"] for t in _log()[0]["tickers"]} == dict(TOP="ADDED", BAD="DEFERRED",
+                                                                              LOW="DEFERRED")
+    tracker.storage.check_duplicate.side_effect = lambda t, user_id=None, strategy=None: t == "TOP"  # zaten açıldı
+    import swing_trader.shadow.sources as shadow_src
+    monkeypatch.setattr(shadow_src, "growth_check", lambda t, d: dict(known=True, ok=True))
+    out = _maintenance(monkeypatch, FRIDAY)
+    assert (out["scan"], out["grw"]) == ("grw_retry", "ran")
+    assert [c["ticker"] for c in _grw_calls(tracker)] == ["TOP", "BAD", "LOW"]              # TOP iki kez açılmadı
+    assert {t["ticker"]: t["outcome"] for t in _log()[0]["tickers"]} == dict(TOP="TICKER_BUSY", BAD="ADDED",
+                                                                              LOW="ADDED")
+    assert len(_log()) == 1                                                                   # aynı seans tek kayıt
+    assert _maintenance(monkeypatch, FRIDAY)["scan"] == "already_ran_session"               # tamamlandı → koşmaz
+
+
+def test_scan_log_keeps_newest_sessions_first(monkeypatch):
+    from api import grw_scan_log
+    for d in range(1, 26):
+        grw_scan_log.record(dict(asof=f"2026-10-{d:02d}", hits=d))
+    grw_scan_log.record(dict(asof="2026-10-25", hits=99))
+    rows = _log()
+    assert len(rows) == grw_scan_log.KEEP and rows[0] == dict(asof="2026-10-25", hits=99)
+    assert rows[-1]["asof"] == "2026-10-06" and grw_scan_log.needs_retry("2026-10-01")
+    assert not grw_scan_log.needs_retry("2026-10-25")

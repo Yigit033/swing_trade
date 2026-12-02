@@ -274,6 +274,10 @@ export default function ScannerHistoryPage() {
                 <div>
                     <h1 className="page-title gradient-text">Geçmiş Swing Trade Sinyal Analizleri</h1>
                     <p className="page-subtitle">Scanner’ın ürettiği run’lar server-side saklanır · “Neyi, ne zaman, neden seçtik?”</p>
+                    <p className="page-subtitle" style={{ color: "var(--yellow)", marginTop: 4 }}>
+                        Bu sayfa eski kuralların (kontrol grubu, kalite skoru ≥ min) taramalarını gösterir. Ana kuralın
+                        (büyüme + kırılım) her gece bulduğu hisseler ana sayfadaki “Ana kural ne buldu?” kartında.
+                    </p>
                 </div>
                 <button
                     className="btn-secondary"

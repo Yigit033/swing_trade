@@ -167,3 +167,66 @@ def clear_patch() -> bool:
                 conn.close()
             except Exception:
                 pass
+
+
+def load_value(key: str) -> Optional[Any]:
+    """``app_settings`` tablosundaki başka bir anahtarın JSON değeri (ör. ana kural tarama günlüğü).
+
+    DB yoksa / okunamazsa None. ASLA fırlatmaz (load_patch ile aynı gerekçe).
+    """
+    conn = None
+    try:
+        conn = _connect()
+        if conn is None:
+            return None
+        cur = conn.cursor()
+        cur.execute(_CREATE_SQL)
+        conn.commit()
+        cur.execute("SELECT patch FROM app_settings WHERE key = %s", (key,))
+        row = cur.fetchone()
+        return json.loads(row[0]) if row and row[0] else None
+    except Exception as e:
+        logger.warning("app_settings[%s] okunamadı (%s): %s", key, e.__class__.__name__, e)
+        return None
+    finally:
+        if conn is not None:
+            try:
+                conn.close()
+            except Exception:
+                pass
+
+
+def save_value(key: str, value: Any) -> bool:
+    """``app_settings``'e bir anahtarın JSON değerini yaz (upsert). DB yoksa / yazılamazsa False."""
+    if key == _SETTINGS_KEY:
+        raise ValueError("ayar yaması save_patch ile yazılır")
+    conn = None
+    try:
+        conn = _connect()
+        if conn is None:
+            return False
+        cur = conn.cursor()
+        cur.execute(_CREATE_SQL)
+        from datetime import datetime, timezone
+
+        now = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
+        cur.execute(
+            """
+            INSERT INTO app_settings (key, patch, updated_at)
+            VALUES (%s, %s, %s)
+            ON CONFLICT (key) DO UPDATE
+                SET patch = EXCLUDED.patch, updated_at = EXCLUDED.updated_at
+            """,
+            (key, json.dumps(value, ensure_ascii=False, default=str), now),
+        )
+        conn.commit()
+        return True
+    except Exception as e:
+        logger.error("app_settings[%s] yazılamadı (%s): %s", key, e.__class__.__name__, e)
+        return False
+    finally:
+        if conn is not None:
+            try:
+                conn.close()
+            except Exception:
+                pass

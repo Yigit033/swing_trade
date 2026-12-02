@@ -106,3 +106,4 @@ tests
 !/swing_trader/tests/test_shadow_runner.py
 # Bilanço kapısı fail-closed + ikinci kaynak (Lab v3 Ek D1, 2026-11-22)
 !/swing_trader/tests/test_earnings_gate.py
+data/grw_scan_log.json

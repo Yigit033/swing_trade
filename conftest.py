@@ -7,6 +7,9 @@ database already monkeypatch their own SQLite path.
 """
 
 import os
+import tempfile
 
 
 os.environ["DATABASE_URL"] = "sqlite-test-isolation"
+# Ana kural tarama günlüğü (api/grw_scan_log) testlerde depo içindeki data/ klasörüne yazmasın.
+os.environ["GRW_SCAN_LOG_PATH"] = os.path.join(tempfile.mkdtemp(prefix="grw_log_"), "grw_scan_log.json")

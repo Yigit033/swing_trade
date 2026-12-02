@@ -25,3 +25,25 @@ def test_retired_h6s_setting_is_read_as_grw():
     from swing_trader.small_cap.settings_models_extra import AutoScanSettings
     assert AutoScanSettings(strategy="H6S").strategy == "GRW"
     assert AutoScanSettings().strategy == "GRW" and AutoScanSettings(strategy="LEGACY").strategy == "LEGACY"
+
+
+def test_regime_reports_how_many_of_last_five_closes_are_above_both_averages():
+    import pandas as pd
+    from swing_trader.small_cap.regime_logic import regime_from_spy_close
+    up = pd.Series([100.0 + i for i in range(260)])
+    r = regime_from_spy_close(up, 15.0)
+    assert (r["regime"], r["bull_days_5"], r["bear_days_5"]) == ("BULL", 5, 0)
+    bounce = pd.Series([300.0 - i for i in range(250)] + [60.0, 62, 64, 66, 68])         # düşüşten 5 günlük sıçrama
+    r = regime_from_spy_close(bounce, 15.0)
+    assert r["spy_5d_return"] > 0 and r["bull_days_5"] == 0 and r["regime"] == "BEAR"
+    assert regime_from_spy_close(up, 35.0)["bull_days_5"] == 5                           # VIX > 30: yine raporlanır
+
+
+def test_grw_entries_carry_recent_scans_without_internal_fields(monkeypatch):
+    from api import grw_scan_log
+    from api.routers import regime
+    monkeypatch.setattr(grw_scan_log, "recent", lambda limit=10: [dict(asof="2026-12-01", hits=1, regime="BEAR",
+                                                                     equity=1.0, risk_pct=1.0, added=[], tickers=[])])
+    assert regime._grw_scans() == [dict(asof="2026-12-01", hits=1, regime="BEAR", tickers=[])]
+    monkeypatch.setattr(grw_scan_log, "recent", lambda limit=10: 1 / 0)
+    assert regime._grw_scans() == []
