@@ -64,6 +64,10 @@ function RunDetail({ run }: { run: SmallcapScanRunDetail }) {
                 <div style={{ minWidth: 0 }}>
                     <div style={{ fontWeight: 900, letterSpacing: "-0.02em", fontSize: "1.05rem" }}>
                         Run #{run.id}
+                        <span style={{ marginLeft: 10, fontSize: "0.7rem", fontWeight: 800, color: "var(--yellow)", border: "1px solid var(--yellow)", borderRadius: 6, padding: "1px 6px" }}
+                            title="Bu tarama eski kurallarla (kalite skoru) yapıldı. Buradaki hisseler ana kuralın (büyüme + kırılım) alım listesi değildir.">
+                            ESKİ KURALLAR · ana kural değil
+                        </span>
                         <span style={{ marginLeft: 10, fontSize: "0.78rem", fontWeight: 700, color: regimeColor(regime) }}>
                             {regime}{run.regime_confidence ? ` (${run.regime_confidence})` : ""}
                         </span>
@@ -272,11 +276,13 @@ export default function ScannerHistoryPage() {
         <div>
             <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: 12, flexWrap: "wrap", marginBottom: 18 }}>
                 <div>
-                    <h1 className="page-title gradient-text">Geçmiş Swing Trade Sinyal Analizleri</h1>
+                    <h1 className="page-title gradient-text">Eski Kurallar · Tarama Geçmişi</h1>
                     <p className="page-subtitle">Scanner’ın ürettiği run’lar server-side saklanır · “Neyi, ne zaman, neden seçtik?”</p>
                     <p className="page-subtitle" style={{ color: "var(--yellow)", marginTop: 4 }}>
-                        Bu sayfa eski kuralların (kontrol grubu, kalite skoru ≥ min) taramalarını gösterir. Ana kuralın
-                        (büyüme + kırılım) her gece bulduğu hisseler ana sayfadaki “Ana kural ne buldu?” kartında.
+                        Bu sayfa eski kuralların (kontrol grubu, kalite skoru ≥ min) taramalarını gösterir. İki kural farklı
+                        hisseler seçer; buradaki bir hisse ana kuralın alımı değildir. Ana kuralın (büyüme + kırılım) her gece
+                        bulduğu hisseler ana sayfadaki “Ana kural ne buldu?” kartında. Piyasa saatinde yapılan taramalar
+                        (TENTATIVE) gün kapanmadan kesinleşmez.
                     </p>
                 </div>
                 <button

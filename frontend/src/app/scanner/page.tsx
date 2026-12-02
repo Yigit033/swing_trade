@@ -772,7 +772,11 @@ export default function ScannerPage() {
 
     return (
         <div>
-            <h1 className="page-title gradient-text">SmallCap Scanner</h1>
+            <h1 className="page-title gradient-text">Scanner · eski kurallar</h1>
+            <p className="page-subtitle" style={{ color: "var(--yellow)", marginTop: 4 }}>
+                Bu tarayıcı eski kuralları (kalite skoru) çalıştırır; kontrol grubudur. Ana kural (büyüme + kırılım)
+                her gece kendiliğinden çalışır, sonucu ana sayfadaki “Ana kural ne buldu?” kartındadır.
+            </p>
             <p className="page-subtitle">
                 AI-powered momentum signals · SmallCap universe ·{" "}
                 <Link href="/how-it-works" style={{ color: "var(--accent)", fontWeight: 600 }}>
