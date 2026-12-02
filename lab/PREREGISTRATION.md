@@ -1214,3 +1214,24 @@ ortalama net getiri; yıllık portföy getirisi; 10 ve 50 bps maliyet duyarlıl�
 **Bilinen sınırlar / kirlenme.** GRW bu verinin içinden sonradan seçildi (Ek V betimleyici). Ek V'de "piyasa_sartsiz"
 (lider şartlı PRO tabanında) görüldü: A +11.3 vs +6.4, B +48.4 vs +52.2, düşüş −32.9 vs −26.2 — yani bu sorunun
 komşusunun cevabı biliniyor; geçse bile kanıt değil, aday. Evren 2026'da listede olanlar (hayatta kalan yanılgısı).
+
+# Ek AA sonucu (2026-12-02, SONUÇ GÖRÜLDÜKTEN SONRA yazıldı)
+
+Koşu: `lab/any_aa.py run` (`output/lab_liq/aa_result.json`, `aa_run.log`); ön kayıt SHA256
+`9739ffe0af717acab0af377dc82f4435e5bc2f356ef15ff6aacc389bc8314860` (commit 0a313ed, koşudan önce). GRW iki dönemde
+kayıtlı rakamlarla birebir üretildi.
+
+| Dönem | GRW (yalnız BULL) | ANY (şartsız) | SPY |
+|---|---|---|---|
+| A 2016–2020 | +36.4% (düşüş −21.4, 138 işlem) | +75.9% (düşüş −21.0, 178) | +102.0 |
+| B 2021–2026 | +64.0% (düşüş −22.8, 267) | +87.5% (düşüş −29.4, 349) | +99.2 |
+
+- AA1 (para, iki dönem) ✔ · **AA2 (düşüş ≤ 3 puan kötü) ✘ — B'de 6.6 puan kötü** · AA3 (BULL dışı işlemler ort. net
+  > 0) ✔ (n=179, +6.39). **Hüküm: KALDI.**
+- Betimleyici (hükmü değiştirmez): BULL dışı kârın tamamına yakını birkaç işlemden: A'da en iyi 5 hariç ort. net
+  −0.56 (medyan −3.3), B'de en iyi 5 hariç +0.21 (medyan −3.9); B'nin tek işlemi WDC (2025-04-30, +482%) BULL dışı
+  toplamın yarısı. 2022'de ANY −15.5 vs GRW −2.4. Yani "her koşulda al" fazladan parayı birkaç piyango kırılımından
+  (2020 Nisan, 2025 Nisan dip dönüşleri) alıyor; tipik BULL dışı işlem zarar ediyor.
+
+**Sonuç (önceden sabit kural uygulandı).** Canlı değişmez; GRW yalnız BULL'da alır. "Yalnız BEAR'de kapalı", VIX ya
+da IWM rejimi gibi ara varyantlar bu veride denenmez.
