@@ -1179,3 +1179,38 @@ medyanı ≈ 0. Ön kayıttaki ileriye bakış sınırı kural lehineydi; kural 
 
 **Sonuç (önceden sabit kural uygulandı).** Canlıya eklenmez; pencere uzunluğu ya da "bilanço öncesi sat" varyantları
 bu veride denenmez. GRW bilanço tarihine bakmamaya devam eder.
+
+# Ek AA — ANY: GRW'yi piyasa şartı olmadan çalıştırmak (iki dönem)
+
+**Yazıldığı an:** 2026-12-02, kullanıcı kararıyla ("para kazandırma canavarı olmamız için her şey serbest"), bu
+karşılaştırma koşulmadan ve sonucu görülmeden. Kullanıcı piyasa düşüşteyken haftalarca alım olmamasını sorguladı.
+
+**Neden.** GRW (canlı sanal ana kural, Ek W) yalnız SPY rejimi BULL iken alır; 2016–2026'da günlerin ~%36'sında alım
+kapalıdır. Soru: kırılım + büyüme seçimi tek başına yeterince iyi mi, yoksa piyasa şartı parayı mı koruyor?
+
+**Kural (tek, sabit).** GRW aynen (havuz G, VCE kırılımı, SEC büyüme şartı, 12 aylık getiri sırası, %1 risk / 2
+zarardan sonra %0.5, en çok %25 pozisyon, nakit sınırı, ertesi açılış girişi, stop = max(sinyal dibi, giriş − %8),
+SMA50 altı kapanışta ertesi açılış çıkışı); **tek fark: SPY rejimi şartı kaldırılır** (BULL, CAUTION, BEAR, UNKNOWN
+her gün alınır). Lab: `pool & vce & grow` (Ek V "lidersiz" sinyalinden `bullm` çıkarılır).
+
+**Maliyet ve dönemler.** Ek V / Ek Z ile aynı: 20 bps gidiş-dönüş + 1.5 $/emir, 10.000 $; A 2016-01-04 → 2020-12-31,
+B 2021-01-04 → 2026-11-20. Kıyas: aynı koşuda yeniden üretilen GRW (kayıtlı +36.4% / −21.4 ve +64.0% / −22.8 ile
+birebir olmalı; olmazsa koşu geçersiz).
+
+**Ölçütler (önceden sabit).**
+- **AA1 (para):** şartsız portföyün toplam getirisi GRW'den yüksek, **iki dönemde de**.
+- **AA2 (risk):** şartsız portföyün en büyük düşüşü GRW'ninkinden 3 puandan fazla kötü değil, iki dönemde de.
+- **AA3 (eklenenler):** iki dönem birlikte, şartsız portföyün aldığı ve sinyal günü BULL olmayan işlemlerin işlem başı
+  ortalama net getirisi (maliyet sonrası) > 0.
+- **Hüküm:** AA1 ∧ AA2 ∧ AA3 → GEÇTİ, diğer → KALDI.
+
+**Önceden sabit sonuç.** GEÇTİ → kullanıcı onayıyla canlı sanal ana kuralın piyasa şartı kaldırılır; gölgedeki GRW
+kaydı (Ek W, kilitli) değişmez, şartsız sürüm gölgede ayrı adla yan yana izlenir. KALDI → canlı değişmez; "yalnız
+BEAR'de kapalı", "VIX sınırı", "IWM rejimi" gibi ara varyantlar bu veride denenmez (sonradan seçme).
+
+**Betimleyici (hükmü değiştirmez).** Sinyal günü rejimine göre (BULL / CAUTION / BEAR) alınan işlem sayısı ve
+ortalama net getiri; yıllık portföy getirisi; 10 ve 50 bps maliyet duyarlılığı.
+
+**Bilinen sınırlar / kirlenme.** GRW bu verinin içinden sonradan seçildi (Ek V betimleyici). Ek V'de "piyasa_sartsiz"
+(lider şartlı PRO tabanında) görüldü: A +11.3 vs +6.4, B +48.4 vs +52.2, düşüş −32.9 vs −26.2 — yani bu sorunun
+komşusunun cevabı biliniyor; geçse bile kanıt değil, aday. Evren 2026'da listede olanlar (hayatta kalan yanılgısı).
