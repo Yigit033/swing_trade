@@ -1,6 +1,6 @@
 "use client";
 import { usePerformance, usePending, useRegime } from "@/hooks/useApi";
-import type { GrwScan, RegimeData, Trade } from "@/lib/api";
+import type { GrwScan, RegimeData, RuleCheck, Trade } from "@/lib/api";
 import { StrategyBadge } from "@/components/StrategyBadge";
 import { TrendingUp, TrendingDown, Activity, Clock, Target } from "lucide-react";
 
@@ -139,6 +139,63 @@ function GrwScanCard({ regime }: { regime: RegimeData }) {
       <div style={{ fontSize: "0.72rem", color: "var(--text-muted)", marginTop: 10, lineHeight: 1.5 }}>
         Kural seçicidir: her gece ~100–400 büyük hisse taranır, sıkışmadan sonra hacimli kırılım veren genelde 0–3 tanedir.
         Geçmişte yükseliş aylarında ayda ortalama ~6–10 sinyal çıktı, nakit sınırıyla ~4–6&apos;sı alındı. Düşüş dönemlerinde haftalarca alım olmaması kuralın kendisidir, arıza değildir.
+      </div>
+    </div>
+  );
+}
+
+const CHECK_STATUS: Record<RuleCheck["status"], { text: string; color: string }> = {
+  BEKLIYOR: { text: "Bekliyor", color: "var(--text-muted)" },
+  UYUMLU: { text: "Testle uyumlu", color: "var(--green)" },
+  ALARM: { text: "Alarm: testten farklı davranıyor", color: "var(--red)" },
+};
+const FLAG_TEXT: Record<string, string> = {
+  MAX_DD: "Hesap düşüşü sınırı (−%25) aşıldı",
+  WIN_RATE: "Kazanma oranı beklenen aralığın (%15–35) dışında",
+  WINNER_SIZE: "Kazananlar kaybedenlerin 3 katından az kazandırıyor",
+};
+
+/** Ana kural canlıda geçmiş testteki gibi mi davranıyor? Canlı ölçüler ↔ 10 yıllık testin iki dönemi. */
+function RuleCheckCard({ c }: { c: RuleCheck }) {
+  const st = CHECK_STATUS[c.status];
+  const num = (v: number | null | undefined, unit = "", digits = 1, sign = false) =>
+    v === null || v === undefined ? "—" : `${sign && v > 0 ? "+" : ""}${v.toFixed(digits)}${unit}`;
+  const range = (k: string, unit = "", digits = 1, sign = false) => {
+    const r = c.reference[k];
+    return r ? `${num(r[0], unit, digits, sign)} … ${num(r[1], unit, digits, sign)}` : "—";
+  };
+  const rows: [string, string, string][] = [
+    ["Kazanma oranı", num(c.win_rate_pct, "%", 0), range("win_rate_pct", "%", 0)],
+    ["Ortalama kazanç / kayıp", `${num(c.avg_win_pct, "%", 1, true)} / ${num(c.avg_loss_pct, "%")}`, "+18.7% … +33.2% / −5.3% … −4.6%"],
+    ["İşlem başı beklenti (R)", num(c.expectancy_r, "R", 2, true), range("expectancy_r", "R", 2, true)],
+    ["Ortalama kazanan (R)", num(c.avg_winner_r, "R", 1, true), range("avg_winner_r", "R", 1, true)],
+    ["En iyi 5 işlem çıkınca getiri", num(c.top5_excluded_return_pct, "%", 1, true), range("top5_excluded_return_pct", "%", 1, true)],
+    ["En büyük düşüş (kapanan işlemler)", num(c.max_dd_pct, "%"), `${range("max_dd_pct", "%")} · sınır ${c.limits.max_dd_pct}%`],
+  ];
+  return (
+    <div className="glass-card" style={{ padding: "18px 22px", marginBottom: 24 }}>
+      <div style={{ display: "flex", justifyContent: "space-between", gap: 8, flexWrap: "wrap", marginBottom: 6 }}>
+        <div style={{ fontWeight: 700 }}>Kural testteki gibi davranıyor mu?</div>
+        <span style={{ fontWeight: 700, fontSize: "0.82rem", color: st.color }}>{st.text}</span>
+      </div>
+      <div style={{ fontSize: "0.78rem", color: "var(--text-secondary)", marginBottom: 10, lineHeight: 1.6 }}>
+        Ana kuralın canlı sanal hesabı, 10 yıllık testin iki dönemiyle yan yana. R = işlemde riske atılan tutarın katı
+        (stop olunca yaklaşık −1R). Kapanan işlem: <strong>{c.closed}</strong> / {c.min_trades}; karşılaştırma {c.min_trades} işlemden sonra anlamlı olur.
+        {c.flags.length > 0 && <span style={{ color: "var(--red)" }}> {c.flags.map(f => FLAG_TEXT[f] || f).join(" · ")}.</span>}
+      </div>
+      <div style={{ overflowX: "auto" }}>
+        <table className="data-table">
+          <thead><tr><th>Ölçü</th><th>Canlı</th><th>Geçmiş test (iki dönem)</th></tr></thead>
+          <tbody>
+            {rows.map(([k, live, ref]) => (
+              <tr key={k}><td>{k}</td><td><strong>{live}</strong></td><td style={{ color: "var(--text-secondary)" }}>{ref}</td></tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      <div style={{ fontSize: "0.72rem", color: "var(--text-muted)", marginTop: 8, lineHeight: 1.5 }}>
+        Testte kâr dönem başına yaklaşık 5 işlemden geldi; onlar olmadan sonuç negatifti. Canlıda da çoğu işlemin küçük zararla
+        kapanması beklenen davranıştır. Bu kart kuralı değiştirmez ve işlem durdurmaz; yalnız gösterir.
       </div>
     </div>
   );
@@ -288,6 +345,7 @@ export default function DashboardPage() {
       })()}
 
       {regime && regime.entries?.strategy === "GRW" && regime.regime !== "UNKNOWN" && <GrwScanCard regime={regime} />}
+      {perf?.rule_check && <RuleCheckCard c={perf.rule_check} />}
 
       {s && s.total_trades === 0 && openTrades.length === 0 && (
         <div className="glass-card" style={{ padding: "12px 18px", marginBottom: 16, fontSize: "0.82rem", color: "var(--text-secondary)", lineHeight: 1.6 }}>

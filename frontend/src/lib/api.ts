@@ -734,6 +734,8 @@ export type ShadowStrategyReport = {
     net_ci95?: [number | null, number | null];
     excess_iwm_mean?: number;
     portfolio_10pct: { total_pct: number; max_dd_pct: number; taken: number };
+    /** Ek AE (yalnız GRW): aynı işlemler, kayıp serisi freni olmadan. */
+    portfolio_no_brake?: { total_pct: number; max_dd_pct: number; taken: number };
     /** Kıyas endeksinin al-tut getirisi (alan adı tarihsel; MOM'da SPY — bkz. benchmark). */
     iwm_buy_hold_pct: number | null;
     /** Değerlendirme maliyeti (% gidiş-dönüş), emir başına sabit ücret ($) ve kıyas endeksi. */
@@ -847,3 +849,22 @@ export type OrdersPlan = { strategy?: string; session: string; account: number; 
     buy: OrderBuy[]; sell: OrderPos[]; hold: OrderPos[] };
 export type OrdersData = OrdersPlan & { legacy_h6s?: OrdersPlan | null };
 export const getOrders = () => api.get<OrdersData>("/api/orders").then((r) => r.data);
+
+/** Ana kural canlıda geçmiş testteki gibi mi davranıyor (api/rule_check.py; yalnız strategy=GRW). */
+export interface RuleCheck {
+    status: "BEKLIYOR" | "UYUMLU" | "ALARM";
+    closed: number;
+    min_trades: number;
+    flags: string[];
+    win_rate_pct?: number;
+    avg_win_pct?: number | null;
+    avg_loss_pct?: number | null;
+    expectancy_r?: number | null;
+    avg_winner_r?: number | null;
+    avg_loser_r?: number | null;
+    net_total_pct?: number;
+    top5_excluded_return_pct?: number | null;
+    max_dd_pct?: number;
+    reference: Record<string, [number, number]>;
+    limits: { win_rate_pct: [number, number]; winner_to_loser_r: number; max_dd_pct: number };
+}

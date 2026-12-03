@@ -40,6 +40,10 @@ const NAMES: Record<string, { title: string; desc: string }> = {
         title: "GRW · Büyüme + kırılım (canlı paper ürün)",
         desc: "Fiyatı 10 $, piyasa değeri 1 milyar $ üstü likit hisselerde VCE kırılımı; yalnız son çeyrek satışı geçen yıla göre en az %25 artmış ve net kârı da artmış şirketlerde (SEC bilançoları) ve piyasa yükseliş rejimindeyken → ertesi açılış. Stop kırılım gününün dibi (en çok %8); kapanış 50 günlük ortalamanın altına inince ertesi açılışta satılır, süre sınırı yok. Boyut: işlem başına hesabın %1'i riske atılır, pozisyon en çok %25. Geçmiş ölçümde hesabı büyüttü ama endeksin gerisinde kaldı (2016–2020 +%36, endeks +%102; 2021–26 +%64, endeks +%99) ve bu kural sonuçlar görüldükten sonra seçildi (Lab v3 Ek V). Kullanıcı kararıyla yalnız ileri testte; gerçek para adayı değil.",
     },
+    GRWA: {
+        title: "GRWA · Büyüme + kırılım, piyasa şartı olmadan (GRW'nin rakibi)",
+        desc: "GRW ile aynı her şey; tek fark piyasa düşüşteyken ya da kararsızken de alması. Geçmiş testte iki dönemde de daha çok kazandırdı (+%76 ve +%88) ama düşüşü daha derindi (−%29) ve kârı birkaç işlemden geldi; o yüzden canlıya alınmadı (Lab v3 Ek AA). Dışarıdan gelen bir inceleme bu kararı sorguladı; cevabı burada, gerçek zamanlı kayıtla arıyoruz. İşlem açmaz.",
+    },
     H6: {
         title: "H6 · Sade VCE (canlı ürünün rakibi)",
         desc: "Canlı evren + sert filtreler + bilanço kapısı + VCE tetiği; RVOL, RSI, Weinstein, skor, rejim, top N, gap, stop yok → ertesi açılış, 8. seans kapanışı.",
@@ -220,6 +224,14 @@ function StrategyCard({ r }: { r: ShadowStrategyReport }) {
                 <div><div style={{ fontSize: 11, color: "var(--text-muted)" }}>{bench} al-tut</div>
                     <div style={{ fontWeight: 600, color: tone(r.iwm_buy_hold_pct) }}>{pct(r.iwm_buy_hold_pct, 1)}</div></div>
             </div>
+            {r.portfolio_no_brake && (
+                <div style={{ fontSize: 12, color: "var(--text-muted)", marginBottom: 8 }}>
+                    Aynı işlemler, kayıp freni olmadan (her işlemde %1 risk):{" "}
+                    <strong style={{ color: tone(r.portfolio_no_brake.total_pct) }}>{pct(r.portfolio_no_brake.total_pct, 1)}</strong>{" "}
+                    · en büyük düşüş {pct(r.portfolio_no_brake.max_dd_pct, 1)} (frenli: {pct(r.portfolio_10pct?.total_pct, 1)} · {pct(r.portfolio_10pct?.max_dd_pct, 1)}).
+                    Geçmiş testte frensiz hesap bir dönemde daha iyi, diğerinde çok daha kötüydü; burada yan yana izleniyor.
+                </div>
+            )}
             <div style={{ fontSize: 12, color: "var(--text-muted)", marginBottom: 8 }}>
                 Kapanan {r.closed} · değerlendirmeye giren {r.eligible_closed} / {g.need_closed} · {r.months_live.toFixed(1)} / {g.need_months} ay
                 {r.late_decisions > 0 && ` · geç karar ${r.late_decisions}`}
@@ -239,7 +251,7 @@ export default function ShadowPage() {
     const [data, setData] = useState<ShadowData | null>(null);
     const [loading, setLoading] = useState(true);
     const [error, setError] = useState("");
-    const [strategy, setStrategy] = useState<"all" | "H5" | "H4" | "H6" | "H6S" | "H6SR" | "MOM" | "GRW">("all");
+    const [strategy, setStrategy] = useState<"all" | "H5" | "H4" | "H6" | "H6S" | "H6SR" | "MOM" | "GRW" | "GRWA">("all");
     const [hideSkipped, setHideSkipped] = useState(true);
 
     const load = async () => {
@@ -267,7 +279,7 @@ export default function ShadowPage() {
     if (error) return <div className="card" style={{ color: "var(--danger)" }}>{error}</div>;
     if (!data) return null;
 
-    const ORDER = ["H6S", "H6SR", "H6", "GRW", "MOM", "H5", "H4"];
+    const ORDER = ["GRW", "GRWA", "MOM", "H6S", "H6SR", "H6", "H5", "H4"];
     const strategies = data.report
         ? Object.values(data.report.strategies).sort((a, b) => ORDER.indexOf(a.strategy) - ORDER.indexOf(b.strategy))
         : [];
@@ -364,7 +376,7 @@ export default function ShadowPage() {
             <div className="card">
                 <div style={{ display: "flex", gap: 12, alignItems: "center", flexWrap: "wrap", marginBottom: 12 }}>
                     <strong>İşlemler</strong>
-                    {(["all", "H6S", "H6SR", "H6", "GRW", "MOM", "H5", "H4"] as const).map(s => (
+                    {(["all", "GRW", "GRWA", "MOM", "H6S", "H6SR", "H6", "H5", "H4"] as const).map(s => (
                         <button key={s} className={strategy === s ? "btn-primary" : "btn-secondary"}
                             style={{ padding: "4px 10px", fontSize: 12 }} onClick={() => setStrategy(s)}>
                             {s === "all" ? "Tümü" : s}

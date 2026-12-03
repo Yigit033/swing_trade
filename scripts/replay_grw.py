@@ -87,9 +87,11 @@ def main():
     C, H, Lo, O, V = F["Close"], F["High"], F["Low"], F["Open"], F["Volume"]
     cal = C.index[(C.index >= d0) & (C.index <= d1)]
 
-    # Geniş ön eleme (vektörel, kaçırmamak için gevşek): yeşil + önceki 20 günün zirvesi üstü + SMA50 üstü + fiyat ≥ 10.
+    # Geniş ön eleme (vektörel, kaçırmamak için gevşek): yeşil + önceki 20 günün zirvesi üstü + fiyat ≥ 9.
     # Asıl karar aşağıda canlı check_vce_breakout + grw_pool ile verilir.
-    loose = (C > H.shift(1).rolling(20).max()) & (C > O) & (C > C.rolling(50).mean()) & (C >= 9)
+    # (yeşil = kapanış > önceki kapanış; ilk sürümde yanlışlıkla kapanış > açılış yazılmıştı → lab ile kıyasta 33 kırılım
+    # ve 1 alım sinyali eksik çıktı, 2026-12-03 düzeltildi.)
+    loose = (C > H.shift(1).rolling(20).max()) & (C > C.shift(1)) & (C >= 9)
     sig = SmallCapSignals()
 
     # Piyasa değeri o gün: lab paneli (2026-11-20'ye kadar), sonrası son pay sayısı × kapanış.

@@ -230,9 +230,36 @@ def test_no_buys_and_no_sec_calls_when_the_market_is_not_bull(tmp_path, monkeypa
     L, src = _ledger(tmp_path), FakeSrc()
     src.grw, src.growth = {ASOF: [_hit("ABC")]}, {"ABC": OK}
     monkeypatch.setattr(runner, "_regime_on", lambda bars, index, day: dict(regime="CAUTION"))
-    g = _run(L, src, 2025, 6, 16)["GRW"]
-    assert (g["regime"], g["NOT_BULL"]) == ("CAUTION", 1) and src.growth_calls == []
+    out = _run(L, src, 2025, 6, 16)
+    g = out["GRW"]
+    assert (g["regime"], g["NOT_BULL"]) == ("CAUTION", 1)
     assert [(t["status"], t["reason"]) for t in L.trades("GRW")] == [("SKIPPED", "NOT_BULL")]
+    # Ek AE: piyasa şartsız rakip (GRWA) aynı kırılımı HER rejimde kayda alır — SEC'e yalnız o gider.
+    assert len(src.growth_calls) == 1
+    a = out["GRWA"]
+    assert (a["regime"], a["PENDING"], a["added"]) == ("CAUTION", 1, 1)
+    row = L.trades("GRWA")[0]
+    assert (row["status"], row["details"]["regime"], row["ticker"]) == ("PENDING", "CAUTION", "ABC")
+    assert L.get_meta("params_grwa_sha256") == rules.PARAMS_GRWA_SHA256
+    assert rules.PARAMS_GRWA["buy_regime"] is None and rules.PARAMS_GRWA_SHA256 != rules.PARAMS_GRW_SHA256
+
+
+def test_rival_without_market_condition_tracks_its_own_ledger_and_report(tmp_path):
+    """GRWA: BULL gününde GRW ile aynı işlemi kendi adına da yazar; büyümeyen elenir; rapor ve fren-siz hesap gelir."""
+    L, src = _ledger(tmp_path), FakeSrc()
+    src.grw = {ASOF: [_hit("ABC", 0.9), _hit("XYZ", 0.4)]}
+    src.growth = {"ABC": OK, "XYZ": dict(known=True, ok=False, sales_growth_pct=3.0)}
+    out = _run(L, src, 2025, 6, 16)
+    assert (out["GRWA"]["PENDING"], out["GRWA"]["GROWTH_FAIL"]) == (1, 1)
+    assert {t["ticker"]: t["status"] for t in L.trades("GRWA")} == {"ABC": "PENDING", "XYZ": "SKIPPED"}
+    assert {t["ticker"]: t["status"] for t in L.trades("GRW")} == {"ABC": "PENDING", "XYZ": "SKIPPED"}
+    rep = L.get_meta("report")["strategies"]
+    assert rep["GRWA"]["benchmark"] == "SPY" and rep["GRWA"]["sizing"] == rep["GRW"]["sizing"]
+    assert rep["GRWA"]["gate"]["need_closed"] == 60
+    assert "portfolio_no_brake" in rep["GRW"] and "portfolio_no_brake" not in rep["GRWA"]
+    assert not [i for i in runner.run_health(L, now=datetime(2025, 6, 16, 7, 5, tzinfo=NY))["issues"] if "GRWA" in i]
+    _run(L, src, 2025, 6, 16)                                               # ikinci koşu: çift kayıt yok
+    assert len(L.trades("GRWA")) == 2
 
 
 def test_open_position_blocks_a_new_signal_in_the_same_ticker(tmp_path):
@@ -388,7 +415,7 @@ def test_report_portfolio_sizes_by_risk_like_the_lab():
 
 
 def test_other_strategies_keep_fixed_ten_percent_sizing():
-    assert set(report.SIZING_BY) == {"GRW"}
+    assert set(report.SIZING_BY) == {"GRW", "GRWA"} and report.SIZING_BY["GRWA"] == report.SIZING_BY["GRW"]
     days = rules.sessions_between(date(2025, 6, 2), date(2025, 6, 30))
     iso = [d.isoformat() for d in days]
     row = dict(_trade("A", iso[1], iso[5], 100.0, 110.0, 98.0), strategy="H6S")
@@ -414,3 +441,16 @@ def test_finviz_prefilter_widens_only_after_next_open():
     fri = date(2026, 11, 27)                                            # Cuma → Pazartesi 09:00'a kadar geç değil
     assert not s.finviz_is_late(fri, datetime(2026, 11, 29, 20, 0, tzinfo=ny))
     assert s.finviz_is_late(fri, datetime(2026, 11, 30, 9, 30, tzinfo=ny))
+
+
+def test_no_brake_account_sizes_every_trade_at_full_risk():
+    """Ek AE: aynı işlemler, 'son 2 zarar → yarım risk' olmadan. İki zarardan sonraki kazanan tam boyutla alınır."""
+    days = rules.sessions_between(date(2025, 6, 2), date(2025, 7, 31))
+    iso = [d.isoformat() for d in days]
+    rows = [dict(_trade("A", iso[1], iso[3], 100.0, 95.0, 95.0), strategy="GRW"),
+            dict(_trade("B", iso[4], iso[6], 100.0, 95.0, 95.0), strategy="GRW"),
+            dict(_trade("C", iso[8], iso[20], 100.0, 150.0, 95.0), strategy="GRW")]
+    s = report.SIZING_BY["GRW"]
+    brake = report.portfolio(rows, days, cost=0.20, fee=1.5, sizing=s)
+    free = report.portfolio(rows, days, cost=0.20, fee=1.5, sizing=dict(s, cold=s["risk"]))
+    assert free["taken"] == brake["taken"] == 3 and free["total_pct"] > brake["total_pct"]

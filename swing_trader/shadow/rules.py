@@ -100,6 +100,10 @@ PARAMS_GRW: Dict = dict(
 )
 PARAMS_GRW_SHA256 = hashlib.sha256(json.dumps(PARAMS_GRW, sort_keys=True, default=list).encode()).hexdigest()
 
+# Ek AE — GRWA: GRW'nin piyasa şartsız rakibi (yalnız gölge). GRW ile aynı her şey; buy_regime yok. Ayrı kilit.
+PARAMS_GRWA: Dict = dict(PARAMS_GRW, buy_regime=None, base="GRW")
+PARAMS_GRWA_SHA256 = hashlib.sha256(json.dumps(PARAMS_GRWA, sort_keys=True, default=list).encode()).hexdigest()
+
 # Strateji → (ATR stop katı, en çok seans). None stop = stop yok.
 EXITS: Dict[str, Tuple[Optional[float], int]] = {
     "H4": (C["stop_atr"], C["max_bars"]),

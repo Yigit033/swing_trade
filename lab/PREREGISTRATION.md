@@ -1389,3 +1389,39 @@ değişir. KALDI → bırakılır; 1/2 satış, SMA10, farklı gün penceresi gi
 
 **Bilinen sınırlar.** Ek AC'de görüldü: GRW'nin kârı dönem başına ~5 işlemde; çıkışı kısaltmak bu işlemleri erken
 kapatabilir. Bu iki dönemde ~23 fikir denendi; sonuç kanıt değil, en çok adaydır.
+
+# Ek AE — Gölgede iki GRW rakibi: GRWA (piyasa şartsız) ve frensiz hesap
+
+**Yazıldığı an:** 2026-12-03, kullanıcı kararıyla, hiçbir ileri veri görülmeden. Geçmiş sınavda ikisi de KALDI (Ek AA:
+piyasa şartsız iki dönemde daha çok para ama düşüş −29; Ek AC1: frensiz A +51 / B +16, düşüş −41). Dış inceleme bu iki
+kararın ölçütünü sorguladı; iki dönem artık dokunulmamış olmadığından cevap ileri testte aranır.
+
+**GRWA (ayrı kayıt, ayrı kilit).** GRW ile aynı fonksiyonlar ve sıra (havuz G, canlı ``check_vce_breakout``, SEC büyüme
+şartı, ertesi açılış girişi, stop = max(sinyal dibi, giriş − %8), kapanış SMA50 altı → ertesi açılış); **tek fark: SPY
+rejimi şartı yok** — her rejimde kayda girer, sinyal günü rejimi ayrıntıya yazılır. Boyut, maliyet (20 bps + 1,5 $/emir),
+kıyas (SPY) ve kapı (24 ay + 60 kapanmış işlem) GRW ile aynı. GRW kaydı (Ek W, kilitli) değişmez.
+
+**Frensiz hesap (ayrı kayıt YOK).** GRW'nin aynı gölge işlemleri, ikinci bir portföy hesabıyla: risk her zaman %1
+("son 2 zarar → %0,5" yok). Raporda GRW'nin yanında gösterilir.
+
+**Değerlendirme (önceden sabit).** GRW kapısı dolduğunda (24 ay + 60 işlem) aynı pencerede: toplam getiri GRW'den
+yüksek VE en büyük düşüş GRW'ninkinden 3 puandan fazla kötü değil → o değişiklik canlı için aday (kullanıcı kararı).
+Aksi → bırakılır. Ara bakışlar karar değildir.
+
+
+# Ek AD sonucu (2026-12-03, SONUÇ GÖRÜLDÜKTEN SONRA yazıldı)
+
+Koşu: `lab/partial_ad.py run` (`output/lab_liq/ad_result.json`, `ad_run.log`); ön kayıt SHA256 `5ab926ceb6eefa11c5b92936abe5e22cfda42e3b08b29614b2783d644b76351a`
+(commit 622b83c, koşudan önce). Koşucunun portföy hesabı kısmi satışsız + SMA50 ile GRW'yi birebir yeniden üretti (assert).
+
+| Dönem | GRW | PRT (1/3 kısmi + başabaş + SMA20) |
+|---|---|---|
+| A 2016–2020 | +36.4% (düşüş -21.4, 138 işlem, ort. tutuş 24.1) | +7.0% (düşüş -13.7, 187 işlem, ort. tutuş 8.8) |
+| B 2021–2026 | +64.0% (düşüş -22.8, 267 işlem, ort. tutuş 17.4) | +0.4% (düşüş -23.7, 376 işlem, ort. tutuş 8.1) |
+
+(para) ✘ iki dönemde de, (risk) ✔ → **KALDI**. Betimleyici (A / B): kısmi satış işlemlerin %56.1 / %46.0'inde;
+kazanma %40.1 / %34.3 (GRW %33 / %17) ama ort. kazanç 6.16 / 7.94 (GRW 18.7 / 33.2); en iyi 5
+hariç -10.5% / -30.4%. Kısa ortalama izi kazanma oranını yükseltiyor ama büyük kazananları erken
+kapatıyor; GRW'nin kârı tam da o uzun tutulan birkaç işlemden geldiği için sonuç sıfıra iniyor.
+
+**Sonuç (önceden sabit kural uygulandı).** Canlı değişmez. 1/2 satış, SMA10, farklı gün penceresi denenmez.

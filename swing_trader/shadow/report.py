@@ -9,7 +9,7 @@ from typing import Dict, List, Optional
 import numpy as np
 import pandas as pd
 
-from .rules import PARAMS, PARAMS_GRW, PARAMS_H6, PARAMS_H6S, PARAMS_H6SR, PARAMS_MOM
+from .rules import PARAMS, PARAMS_GRW, PARAMS_GRWA, PARAMS_H6, PARAMS_H6S, PARAMS_H6SR, PARAMS_MOM
 
 COST = PARAMS["common"]["cost_pct"]
 GATE = {
@@ -22,15 +22,19 @@ GATE = {
                 max_months=PARAMS_MOM["max_months"]),
     "GRW": dict(min_closed=PARAMS_GRW["min_closed"], min_months=PARAMS_GRW["min_months"],
                 max_months=PARAMS_GRW["max_months"]),
+    "GRWA": dict(min_closed=PARAMS_GRWA["min_closed"], min_months=PARAMS_GRWA["min_months"],
+                 max_months=PARAMS_GRWA["max_months"]),
 }
 # Stratejiye özel değerlendirme (Ek U): MOM büyük ve likit hisselerde → 10 bps + 1.5$/emir, kıyas SPY.
 # Diğerleri ön kayıtlarındaki gibi: 50 bps, sabit ücret yok, kıyas IWM.
-COST_BY = {"MOM": PARAMS_MOM["cost_pct"], "GRW": PARAMS_GRW["cost_pct"]}
-FEE_BY = {"MOM": PARAMS_MOM["fee_per_order"], "GRW": PARAMS_GRW["fee_per_order"]}
-BENCHMARK_BY = {"MOM": PARAMS_MOM["regime_index"], "GRW": PARAMS_GRW["regime_index"]}
+COST_BY = {"MOM": PARAMS_MOM["cost_pct"], "GRW": PARAMS_GRW["cost_pct"], "GRWA": PARAMS_GRWA["cost_pct"]}
+FEE_BY = {"MOM": PARAMS_MOM["fee_per_order"], "GRW": PARAMS_GRW["fee_per_order"], "GRWA": PARAMS_GRWA["fee_per_order"]}
+BENCHMARK_BY = {"MOM": PARAMS_MOM["regime_index"], "GRW": PARAMS_GRW["regime_index"],
+                "GRWA": PARAMS_GRWA["regime_index"]}
 # Ek W: GRW boyutu sabit %10 değil — işlem başına risk ÷ stop uzaklığı, tavanlı; kayıp serisinde risk yarıya iner.
 SIZING_BY = {"GRW": dict(risk=PARAMS_GRW["risk"], cold=PARAMS_GRW["risk_cold"], streak=PARAMS_GRW["cold_streak"],
                          max_frac=PARAMS_GRW["max_frac"])}
+SIZING_BY["GRWA"] = dict(SIZING_BY["GRW"])               # Ek AE: boyut GRW ile aynı
 
 
 def boot_ci(df: pd.DataFrame, col: str, n: int = 2000, seed: int = 7):
@@ -139,6 +143,11 @@ def strategy_report(name: str, trades: List[Dict], sessions: List[date], live_st
     out["portfolio_10pct"] = port                          # GRW'de boyut risk tabanlı (bkz. out["sizing"])
     if name in SIZING_BY:
         out["sizing"] = dict(SIZING_BY[name])
+    if name == "GRW":                                     # Ek AE: aynı işlemler, kayıp serisi freni olmadan
+        s = SIZING_BY[name]
+        out["portfolio_no_brake"] = portfolio(
+            [t for t in rows if t["status"] in ("OPEN", "CLOSED") and not t.get("warmup")
+             and not t.get("late_decision")], sessions, cost=cost, fee=fee, sizing=dict(s, cold=s["risk"]))
     out["iwm_buy_hold_pct"] = None if iwm_bh_pct is None else round(iwm_bh_pct, 2)
     out["gate"] = gate(name, out)
     return out

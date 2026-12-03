@@ -445,7 +445,7 @@ def update_mom(ledger: ShadowLedger, src, asof: date) -> Dict:
 
 # ── GRW "Büyüme + kırılım" (Ek W; kural lab/pro_rules.py "lider şartsız" kıyası ile birebir) ──
 
-def run_grw(ledger: ShadowLedger, src, asof: date, now: datetime) -> Dict:
+def run_grw(ledger: ShadowLedger, src, asof: date, now: datetime, res: Optional[Dict] = None) -> Dict:
     """Havuz G'de VCE kırılımı + SEC büyüme şartı + SPY rejimi BULL → PENDING; elenenler nedeniyle SKIPPED.
 
     Finviz, SPY barı ya da SEC'e ulaşılamazsa ``deferred`` döner (sağlık "eksik" → yedek tetikleyiciler yeniden
@@ -458,7 +458,7 @@ def run_grw(ledger: ShadowLedger, src, asof: date, now: datetime) -> Dict:
         ledger.set_meta("grw_live_start", asof.isoformat())
     if ledger.get_meta("params_grw_sha256") != sha:
         return dict(error="GRW_PARAMS_CHANGED_WITHOUT_PREREGISTRATION")
-    res = src.grw_hits(asof)
+    res = res if res is not None else src.grw_hits(asof)
     stats = dict(res.get("stats") or {})
     if stats.get("error"):
         return dict(deferred=stats.pop("error"), **stats)
@@ -489,6 +489,56 @@ def run_grw(ledger: ShadowLedger, src, asof: date, now: datetime) -> Dict:
                 why = "GROWTH_FAIL"
         n = ledger.add_trade(dict(
             strategy="GRW", ticker=h["ticker"], event_date=asof.isoformat(), signal_date=asof.isoformat(),
+            decided_at=_utc_iso(now), key=float(h.get("key") or 0), status="SKIPPED" if why else "PENDING",
+            reason=why, late_decision=_late(now, asof), warmup=0,
+            details=dict(regime=regime, cap=float(h["cap"]), close=float(h["close"]), signal_low=float(h["low"]),
+                         ret_12m=float(h.get("key") or 0), growth=g or None)))
+        added += n
+        if n and not why:
+            busy.add(h["ticker"])
+        counts[why or "PENDING"] = counts.get(why or "PENDING", 0) + 1
+    return dict(hits=len(hits), regime=regime, added=added, **stats, **counts)
+
+
+def run_grwa(ledger: ShadowLedger, src, asof: date, now: datetime, res: Optional[Dict] = None) -> Dict:
+    """Ek AE — GRW'nin piyasa şartsız rakibi: aynı kırılımlar + SEC büyüme şartı, HER rejimde PENDING.
+
+    Rejim yalnız ayrıntıya yazılır (sonradan rejime göre ayırmak için); SPY barı yoksa da kayıt yapılır.
+    SEC'e ulaşılamazsa ``deferred`` (kayıtlar idempotent, sonraki koşu tamamlar). GRW kaydına dokunmaz.
+    """
+    sha = rules.PARAMS_GRWA_SHA256
+    if ledger.get_meta("params_grwa_sha256") is None:
+        ledger.set_meta("params_grwa_sha256", sha)
+        ledger.set_meta("grwa_live_start", asof.isoformat())
+    if ledger.get_meta("params_grwa_sha256") != sha:
+        return dict(error="GRWA_PARAMS_CHANGED_WITHOUT_PREREGISTRATION")
+    res = res if res is not None else src.grw_hits(asof)
+    stats = dict(res.get("stats") or {})
+    if stats.get("error"):
+        return dict(deferred=stats.pop("error"), **stats)
+    hits = sorted(res.get("hits") or [], key=lambda h: -float(h.get("key") or 0))
+    if not hits:
+        return dict(hits=0, added=0, **stats)
+    reg = _regime_on(src.fetch_bars({"SPY", "^VIX"}, asof - timedelta(days=400), asof), "SPY", asof)
+    regime = None if reg is None else str(reg.get("regime", "UNKNOWN")).upper()
+    busy = {t["ticker"] for t in ledger.trades("GRWA", statuses=("PENDING", "OPEN"))}
+    added, counts = 0, {}
+    for h in hits:
+        why, g = None, {}
+        if h["ticker"] in busy:
+            why = "TICKER_BUSY"
+        else:
+            try:
+                g = src.growth_check(h["ticker"], asof)
+            except Exception as e:
+                logger.warning("GRWA growth check failed for %s: %s", h["ticker"], e)
+                return dict(hits=len(hits), regime=regime, added=added, deferred="SEC_UNAVAILABLE", **stats, **counts)
+            if not g.get("known"):
+                why = "NO_GROWTH_DATA"
+            elif not g.get("ok"):
+                why = "GROWTH_FAIL"
+        n = ledger.add_trade(dict(
+            strategy="GRWA", ticker=h["ticker"], event_date=asof.isoformat(), signal_date=asof.isoformat(),
             decided_at=_utc_iso(now), key=float(h.get("key") or 0), status="SKIPPED" if why else "PENDING",
             reason=why, late_decision=_late(now, asof), warmup=0,
             details=dict(regime=regime, cap=float(h["cap"]), close=float(h["close"]), signal_low=float(h["low"]),
@@ -565,7 +615,7 @@ def update_trades(ledger: ShadowLedger, src, asof: date) -> Dict:
         if frame is None:
             counts["pending"] += 1
             continue
-        grw = t["strategy"] == "GRW"                      # çıkışı SMA50'ye bağlı → kendi planı (Ek W)
+        grw = t["strategy"] in ("GRW", "GRWA")            # çıkışı SMA50'ye bağlı → kendi planı (Ek W / Ek AE)
         plan = (rules.grw_plan(frame, date.fromisoformat(t["signal_date"])) if grw
                 else rules.plan_trade(frame, date.fromisoformat(t["signal_date"]), t["strategy"]))
         if plan["status"] == "PENDING":
@@ -665,6 +715,11 @@ def build_report(ledger: ShadowLedger, src, asof: date) -> Dict:
         dg = date.fromisoformat(grw_start)
         strategies["GRW"] = strategy_report("GRW", trades, rules.sessions_between(dg, asof), dg, asof,
                                             _buy_hold(src, "SPY", dg, asof))
+    grwa_start = ledger.get_meta("grwa_live_start")
+    if grwa_start:                                        # Ek AE: GRW'nin piyasa şartsız rakibi; kıyas SPY
+        da = date.fromisoformat(grwa_start)
+        strategies["GRWA"] = strategy_report("GRWA", trades, rules.sessions_between(da, asof), da, asof,
+                                             _buy_hold(src, "SPY", da, asof))
     champion = None
     if h6_start:
         h6_d = date.fromisoformat(h6_start)
@@ -709,7 +764,7 @@ def _run_issues(lr: Dict) -> List[str]:
     for k in ("error", "universe_error", "report_error"):
         if lr.get(k):
             issues.append(f"{k}: {lr[k]}")
-    for k in ("H6", "H6S", "H6SR", "H5", "H4", "MOM", "GRW", "update"):
+    for k in ("H6", "H6S", "H6SR", "H5", "H4", "MOM", "GRW", "GRWA", "update"):
         v = lr.get(k)
         if v is None:
             issues.append(f"{k}: MISSING")
@@ -828,11 +883,19 @@ def run_shadow_daily(now: Optional[datetime] = None, ledger: Optional[ShadowLedg
     except Exception as e:
         logger.exception("Shadow MOM failed")
         out["MOM"] = dict(error=str(e))
+    grw_res = None
     try:                                  # Ek W: büyüme + kırılım (havuz G, SEC büyüme verisi, SPY rejimi)
-        out["GRW"] = run_grw(ledger, src, asof, now)
+        grw_res = src.grw_hits(asof)      # tek sorgu: GRW ve rakibi GRWA aynı kırılımları kullanır
+        out["GRW"] = run_grw(ledger, src, asof, now, res=grw_res)
     except Exception as e:
         logger.exception("Shadow GRW failed")
         out["GRW"] = dict(error=str(e))
+    try:                                  # Ek AE: aynı kırılımlar, piyasa şartı olmadan (yalnız kayıt)
+        out["GRWA"] = (run_grwa(ledger, src, asof, now, res=grw_res) if grw_res is not None
+                       else dict(error="GRW_HITS_UNAVAILABLE"))
+    except Exception as e:
+        logger.exception("Shadow GRWA failed")
+        out["GRWA"] = dict(error=str(e))
     try:                                  # Ek Y: okuma notu (yalnız kayıt; sağlık kontrolüne girmez)
         out["GRW_READ"] = run_grw_reading(ledger, src, asof, now, deadline=deadline)
     except Exception as e:

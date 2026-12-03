@@ -10,12 +10,13 @@ import {
     getTradesLastUpdate,
     updatePrices,
 } from "@/lib/api";
-import type { PerformanceSummary, Trade } from "@/lib/api";
+import type { PerformanceSummary, RuleCheck, Trade } from "@/lib/api";
 
 export type PerformanceData = {
     summary: PerformanceSummary;
     open_trades: Trade[];
     recent_closed: Trade[];
+    rule_check?: RuleCheck | null;
 };
 
 // Query keys — central place for cache keys

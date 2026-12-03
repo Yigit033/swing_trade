@@ -139,6 +139,16 @@ def get_performance(user_id: Optional[str] = Depends(get_current_user_id),
         "net_win_rate": round(net_wins / (net_wins + net_losses) * 100, 1) if (net_wins + net_losses) else 0,
     }
 
+    check = None
+    if want == "GRW":   # ana kural canlıda geçmiş testteki gibi mi davranıyor (yalnız gösterim)
+        from api.rule_check import rule_check
+        from swing_trader.small_cap.settings_config import load_settings
+        try:
+            start_equity = float(load_settings().auto_scan.portfolio_value)
+        except Exception:
+            start_equity = 10_000.0
+        check = rule_check(valid_closed, cost_pct, fee, start_equity)
+
     # 30 most-recent closed, sorted newest first
     recent = sorted(
         closed_trades,
@@ -170,5 +180,6 @@ def get_performance(user_id: Optional[str] = Depends(get_current_user_id),
         },
         "recent_closed": recent,
         "open_trades":   enriched_open,
+        "rule_check":    check,
     })
 
