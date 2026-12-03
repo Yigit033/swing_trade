@@ -1292,3 +1292,42 @@ bırakıyor: A'da GRW 138 işlem alırken NSQ içinde yalnız 40 sıkışmalı i
 
 **Sonuç (önceden sabit kural uygulandı).** Canlı değişmez; sıkışma şartı kalır. Ara sıkışma eşikleri ve hacim eşiği
 oynatmaları bu veride denenmez.
+
+
+# Ek AC — Dış inceleme önerileri: GRW'de üç tekil değişiklik (iki dönem)
+
+**Yazıldığı an:** 2026-12-03, bu karşılaştırmalar koşulmadan ve sonuçları görülmeden. Kullanıcı sistemin kural özetini
+bir swing trader'a gösterdi; gelen inceleme GRW'de şu zayıflıkları öne sürdü: (i) "son 2 zarar → yarım risk" freni
+düşük kazanma oranında zamanın çoğunda devrede ve büyük kazananlara yarım boyutla girdiriyor; (ii) stop
+`max(sinyal dibi, giriş − %8)` dar olanı seçtiği için dar aralıklı sinyal günlerinde gürültünün içinde kalıyor;
+(iii) açılışta yukarı boşluk sınırı yok (kovalama). Her biri AYRI AYRI, tek değişiklik olarak sınanır.
+
+**Varyantlar (her biri GRW + tek fark; geri kalan her şey GRW ile aynı).**
+- **AC1 — fren yok:** risk her zaman %1 (son 2 kapanan zarardaysa %0,5'e inme kuralı kaldırılır).
+- **AC2 — stop tabanı 1 ATR:** stop uzaklığı d = giriş − sinyal günü dibi; d en az ATR14(sinyal günü, $) olur, en çok
+  giriş × %8 (çakışırsa %8 tavanı kazanır). Stop = giriş − d. "Giriş ≤ sinyal dibi → işlem yok" kuralı aynen.
+- **AC3 — kovalama sınırı:** giriş açılışı, kırılım seviyesinin (sinyal gününden önceki 20 günün en yükseği) %5'inden
+  fazla üstündeyse işlem yok.
+
+**Maliyet, dönemler, kıyas.** Ek V / AA / AB ile aynı (20 bps + 1,5 $/emir, 10.000 $; A 2016-01-04 → 2020-12-31,
+B 2021-01-04 → 2026-11-20). Aynı koşuda yeniden üretilen GRW kayıtlı değerlerle birebir olmalı; olmazsa koşu geçersiz.
+
+**Ölçütler (her varyant için ayrı, önceden sabit).**
+- **(para)** toplam getiri GRW'den yüksek, iki dönemde de.
+- **(risk)** en büyük düşüş GRW'ninkinden 3 puandan fazla kötü değil, iki dönemde de.
+- **Hüküm:** ikisi birden → GEÇTİ, diğer → KALDI.
+
+**Önceden sabit sonuç.** İnceleme de belirtti: bu iki dönemde ~20 fikir denendi, dönemler artık dokunulmamış değil.
+Bu yüzden GEÇTİ = kanıt değil, **aday**: geçen varyant gölgede GRW ile yan yana ileri teste alınır; canlı sanal ana
+kural yalnız kullanıcı kararıyla değişir. Birden çok varyant geçerse birleşimi bu veride ayrıca DENENMEZ (gölgede
+tekil olarak izlenir). KALDI → o değişiklik bırakılır; eşik oynatmaları (0,5 ATR, %3 boşluk …) denenmez.
+
+**Betimleyici (hükmü değiştirmez; incelemenin istediği raporlama).** GRW için: kazanma oranı, ortalama kazanç /
+kayıp, R cinsinden beklenti (net getiri ÷ stop uzaklığı), en iyi 5 işlem çıkınca portföy getirisi, yatırımda kalma
+oranı, frenin devrede olduğu girişlerin payı, stop uzaklığı < 1 ATR olan girişlerin payı ve bunların stop olma
+oranı, kırılım seviyesinin %5 üstünden açılan girişlerin payı.
+
+**Bu ekte SINANMAYANLAR.** Lider/trend şablonu + göreli güç şartı: Ek V'de sınandı (lider şartı değer katmadı).
+Piyasa şartı / kademeli risk: Ek AA ön kaydı ara varyantları bu veride yasakladı. Kısmi satış + başabaş + kısa
+ortalama izi: ayrı ek (kısmi pozisyon muhasebesi gerekir). Boş nakdin faizde / endekste tutulması: kullanıcı kuralı
+gereği ürün dışı (Ek N1 de kalmıştı).
