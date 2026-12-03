@@ -336,6 +336,37 @@ def mom_universe() -> Dict[str, float]:
 GRW_FINVIZ_FILTERS = {"Market Cap.": "+Small (over $300mln)", "Price": "Over $10", "Average Volume": "Over 300K",
                       "50-Day Simple Moving Average": "Price above SMA50", "20-Day High/Low": "New High",
                       "Change": "Up"}
+# Finviz bu iki filtreyi SORGU ANINDAKİ güne göre uygular. Tarama kırılım gününün akşamı koşarsa doğru; ertesi gün
+# (GitHub gecikmesi / yeniden deneme) koşarsa "bugün yeni zirve + bugün artıda" ister → dünün kırılımı elenir.
+# 2026-12-03: REPL 2 Ara'da kırılım verdi, tarama 3 Ara öğlen koştu, Finviz'de 3 Ara yeni zirve değildi → kaçtı.
+GRW_FINVIZ_SAME_DAY_ONLY = ("20-Day High/Low", "Change")
+
+
+def finviz_is_late(asof: date, now=None) -> bool:
+    """``asof``'tan sonraki ilk hafta içi günün 09:00 ET'si geçti mi (Finviz'in günlük filtreleri yeni güne kaydı mı)?
+
+    Gece yarısından sonra da (gölge koşusu 00:15 ET) Finviz açılışa kadar son seansı gösterir → geç sayılmaz.
+    Tatil yok sayılır: tatilde gereksiz genişler (zararsız, yalnız aday listesi büyür)."""
+    from datetime import datetime, time, timedelta
+    from zoneinfo import ZoneInfo
+    ny = ZoneInfo("America/New_York")
+    now = (now or datetime.now(ny)).astimezone(ny)
+    nxt = asof + timedelta(days=1)
+    while nxt.weekday() >= 5:
+        nxt += timedelta(days=1)
+    return now >= datetime.combine(nxt, time(9, 0), tzinfo=ny)
+
+
+def grw_finviz_filters(asof: date, now=None) -> Dict[str, str]:
+    """Kırılım gününün akşamı: tam filtre. Geç kalınmışsa: günlük filtreler (zirve, artı) atılır — kırılımı canlı
+    ``check_vce_breakout`` zaten ``asof`` barında arar; aday listesi büyür ama hiçbir kırılım kaçmaz."""
+    f = dict(GRW_FINVIZ_FILTERS)
+    if finviz_is_late(asof, now):
+        for k in GRW_FINVIZ_SAME_DAY_ONLY:
+            f.pop(k, None)
+    return f
+
+
 SEC_TICKERS_URL = "https://www.sec.gov/files/company_tickers.json"
 SEC_CONCEPT_URL = "https://data.sec.gov/api/xbrl/companyconcept/CIK{cik:010d}/us-gaap/{tag}.json"
 _cik_cache: Dict[str, int] = {}
@@ -355,8 +386,11 @@ def grw_hits(asof: date) -> Dict:
 
     u = SmallCapUniverse()
     u._last_query_errors = []
-    df = u._run_finviz_query(dict(GRW_FINVIZ_FILTERS), "GRW BREAKOUT")
+    filters = grw_finviz_filters(asof)
+    df = u._run_finviz_query(filters, "GRW BREAKOUT")
     stats = dict(candidates=0, fetched=0, current_bar=0, vce=0, in_pool=0)
+    if len(filters) < len(GRW_FINVIZ_FILTERS):
+        stats["late_universe"] = True
     if u._last_query_errors:
         return dict(hits=[], stats=dict(stats, error="UNIVERSE_UNAVAILABLE"))
     if df is None or len(df) == 0:

@@ -393,3 +393,24 @@ def test_other_strategies_keep_fixed_ten_percent_sizing():
     iso = [d.isoformat() for d in days]
     row = dict(_trade("A", iso[1], iso[5], 100.0, 110.0, 98.0), strategy="H6S")
     assert report.portfolio([row], days, cost=0.0, fee=0.0)["total_pct"] == pytest.approx(1.0, abs=0.01)
+
+
+def test_finviz_prefilter_widens_only_after_next_open():
+    """Finviz zirve/artı filtreleri sorgu anının gününe bakar; ertesi seans açıldıktan sonra koşan tarama dünün
+    kırılımını kaçırıyordu (REPL, 2026-12-02 → tarama 12-03 öğlen). Geç kalınca o iki filtre atılmalı."""
+    from datetime import date, datetime
+    from zoneinfo import ZoneInfo
+    from swing_trader.shadow import sources as s
+    ny = ZoneInfo("America/New_York")
+    wed = date(2026, 12, 2)
+    same_evening = datetime(2026, 12, 2, 16, 45, tzinfo=ny)
+    after_midnight = datetime(2026, 12, 3, 0, 15, tzinfo=ny)          # gölge koşusu: Finviz hâlâ 12-02
+    next_noon = datetime(2026, 12, 3, 12, 18, tzinfo=ny)
+    for now in (same_evening, after_midnight):
+        assert s.grw_finviz_filters(wed, now) == s.GRW_FINVIZ_FILTERS
+    late = s.grw_finviz_filters(wed, next_noon)
+    assert "20-Day High/Low" not in late and "Change" not in late
+    assert late["Market Cap."] == s.GRW_FINVIZ_FILTERS["Market Cap."]
+    fri = date(2026, 11, 27)                                            # Cuma → Pazartesi 09:00'a kadar geç değil
+    assert not s.finviz_is_late(fri, datetime(2026, 11, 29, 20, 0, tzinfo=ny))
+    assert s.finviz_is_late(fri, datetime(2026, 11, 30, 9, 30, tzinfo=ny))
