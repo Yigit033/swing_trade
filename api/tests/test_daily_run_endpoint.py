@@ -94,3 +94,61 @@ def test_response_is_json_safe(secret, monkeypatch):
     assert body["pnl"] is None      # NaN → None
     assert body["n"] == 3
     assert body["ratio"] == 0.5
+
+
+def test_background_mode_returns_immediately_and_runs(secret, monkeypatch):
+    """?wait=false: cron-job.org gibi 30 sn'de bağlantıyı kesen tetikler için iş arka planda koşar."""
+    import threading
+    import api.auto_scan as auto_scan
+    done = threading.Event()
+
+    def _fake(force=False):
+        done.set()
+        return {"scan": "ran"}
+
+    monkeypatch.setattr(auto_scan, "run_daily_maintenance", _fake)
+    r = client.post(f"{URL}?wait=false", headers={"X-Cron-Secret": secret})
+    assert r.status_code == 202, r.text
+    assert r.json()["status"] == "started"
+    assert done.wait(5), "arka plan bakımı hiç çalışmadı"
+
+
+def test_second_trigger_while_running_is_busy_not_double_run(secret, monkeypatch):
+    """İki tetik (GitHub + cron-job.org) aynı anda gelirse bakım bir kez koşar."""
+    import threading
+    import api.auto_scan as auto_scan
+    release, entered, calls = threading.Event(), threading.Event(), []
+
+    def _slow(force=False):
+        calls.append(force)
+        entered.set()
+        release.wait(5)
+        return {"scan": "ran"}
+
+    monkeypatch.setattr(auto_scan, "run_daily_maintenance", _slow)
+    r1 = client.post(f"{URL}?wait=false", headers={"X-Cron-Secret": secret})
+    assert r1.status_code == 202 and entered.wait(5)
+    r2 = client.post(URL, headers={"X-Cron-Secret": secret})
+    assert r2.status_code == 202 and r2.json()["status"] == "busy"
+    release.set()
+    from api.routers import scanner as sc
+    for _ in range(50):
+        if not sc._DAILY_RUN_STATE.get("running"):
+            break
+        threading.Event().wait(0.1)
+    assert calls == [False]
+    r3 = client.post(URL, headers={"X-Cron-Secret": secret})   # kilit bırakıldı → yeniden koşabilir
+    assert r3.status_code == 200 and calls == [False, False]
+
+
+def test_lock_released_after_failure(secret, monkeypatch):
+    """Bakım hata verirse kilit kalmamalı — yoksa sonraki her gece 'busy' der, tarama hiç koşmaz."""
+    import api.auto_scan as auto_scan
+
+    def _boom(force=False):
+        raise RuntimeError("yfinance down")
+
+    monkeypatch.setattr(auto_scan, "run_daily_maintenance", _boom)
+    assert client.post(URL, headers={"X-Cron-Secret": secret}).status_code == 500
+    monkeypatch.setattr(auto_scan, "run_daily_maintenance", lambda force=False: {"scan": "ran"})
+    assert client.post(URL, headers={"X-Cron-Secret": secret}).status_code == 200

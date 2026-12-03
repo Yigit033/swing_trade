@@ -723,8 +723,55 @@ def start_smallcap_scan(
     return {"job_id": job_id, "status": "queued"}
 
 
+_DAILY_RUN_LOCK = threading.Lock()
+_DAILY_RUN_STATE: dict = {}
+
+
+def _keep_awake(stop: threading.Event, every: float = 30.0) -> None:
+    """Arka plan koşusu sürerken makineyi uyanık tut.
+
+    Fly, makineye gelen istek yokken birkaç dakikada makineyi askıya alıyor (auto_stop=suspend) —
+    çağıran bağlantıyı kapattıysa (cron-job.org en çok 30 sn bekler) yarım kalan tarama donardı.
+    Kendi açık adresimize kısa istekler proxy'den geçer ve trafik sayılır."""
+    import os as _os
+    import urllib.request
+    app = (_os.environ.get("FLY_APP_NAME") or "").strip()
+    if not app:
+        return
+    url = f"https://{app}.fly.dev/api/health"
+    while not stop.wait(every):
+        try:
+            urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": "daily-run-keepalive"}),
+                                   timeout=10).read()
+        except Exception as e:  # noqa: BLE001 — uyanık tutma en iyi çaba
+            logger.debug("keep-awake ping failed: %s", e)
+
+
+def _run_maintenance_locked(force: bool) -> dict:
+    """Günlük bakımı tek seferde bir kez çalıştır (iki tetik aynı anda gelirse ikincisi beklemez, döner)."""
+    from api.auto_scan import run_daily_maintenance
+    stop = threading.Event()
+    pinger = threading.Thread(target=_keep_awake, args=(stop,), daemon=True)
+    pinger.start()
+    started = datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds")
+    _DAILY_RUN_STATE.update(running=True, started_at=started, finished_at=None, result=None, error=None)
+    try:
+        out = run_daily_maintenance(force=force)
+        _DAILY_RUN_STATE.update(result=sanitize_for_json(out))
+        return out
+    except Exception as e:
+        logger.exception("daily-run failed")
+        _DAILY_RUN_STATE.update(error=f"{type(e).__name__}: {e}")
+        raise
+    finally:
+        stop.set()
+        _DAILY_RUN_STATE.update(running=False,
+                                finished_at=datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds"))
+        _DAILY_RUN_LOCK.release()
+
+
 @router.post("/daily-run")
-def daily_run(request: Request, force: bool = Query(False)):
+def daily_run(request: Request, force: bool = Query(False), wait: bool = Query(True)):
     """
     Günlük bakım tetikleyicisi — GitHub Actions cron tarafından çağrılır.
 
@@ -735,6 +782,9 @@ def daily_run(request: Request, force: bool = Query(False)):
 
     Kimlik: X-Cron-Secret başlığı CRON_SECRET ortam değişkeniyle eşleşmeli.
     CRON_SECRET tanımlı değilse endpoint 503 döner (kazara açık kalmasın).
+
+    ?wait=false → iş arka planda başlar, hemen 202 döner (cron-job.org en çok 30 sn bekler; tarama dakikalar
+    sürer). Aynı anda ikinci tetik gelirse 202 "busy" döner, iş iki kez koşmaz.
     """
     import os as _os
     import hmac
@@ -749,9 +799,13 @@ def daily_run(request: Request, force: bool = Query(False)):
     if not hmac.compare_digest(provided, expected):
         raise HTTPException(status_code=401, detail="Geçersiz cron secret")
 
-    from api.auto_scan import run_daily_maintenance
-
-    return sanitize_for_json(run_daily_maintenance(force=force))
+    if not _DAILY_RUN_LOCK.acquire(blocking=False):
+        return JSONResponse(status_code=202, content={"status": "busy", "started_at": _DAILY_RUN_STATE.get("started_at")})
+    if not wait:
+        # Kısa süre bekleyen tetikler (cron-job.org ≤30 sn, Supabase pg_net) için: işi al, hemen dön.
+        threading.Thread(target=_run_maintenance_locked, args=(force,), daemon=True).start()
+        return JSONResponse(status_code=202, content={"status": "started"})
+    return sanitize_for_json(_run_maintenance_locked(force))
 
 
 @router.get("/smallcap/job/{job_id}")
