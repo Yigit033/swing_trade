@@ -1360,3 +1360,32 @@ değişikliği bu işlemlerin ağırlığını değiştirip sonucu +64'ten +10'a
 bir avantaj kanıtı değil; ileri test (≥ 100 işlem) şart.
 
 **Sonuç (önceden sabit kural uygulandı).** Canlı değişmez. Eşik oynatmaları denenmez.
+
+
+# Ek AD — PRT: GRW'de kısmi satış + başabaş + 20 günlük ortalama izi (iki dönem)
+
+**Yazıldığı an:** 2026-12-03, kullanıcı kararıyla ("üçünü de yap"), bu karşılaştırma koşulmadan ve sonucu görülmeden.
+Dış incelemenin 5. maddesi: "Kısmi satış + başabaş + 10/20 günlük iz stopunu SMA50 çıkışıyla karşılaştır".
+
+**Kural (tek paket, sabit).** GRW aynen (sinyal, piyasa şartı, sıra, boyut, fren, giriş, ilk stop); çıkış şöyle değişir:
+- **Kısmi satış:** giriş günü 1. seans sayılır. 3., 4. ya da 5. seansın kapanışı giriş fiyatının üstündeyse (ilk
+  gerçekleşen), ertesi açılışta pozisyonun **1/3'ü** satılır ve kalanın stopu **giriş fiyatına** (başabaş) çekilir.
+  5. seansa kadar gerçekleşmezse kısmi satış hiç yapılmaz, stop yerinde kalır.
+- **İz:** kapanış **SMA20**'nin altına inince ertesi açılışta kalan her şey satılır (GRW'de SMA50).
+- Gün içi sıra GRW ile aynı: (dünkü kapanış ortalamanın altındaysa) açılışta tümü sat → kısmi satış (açılışta) → stop
+  (min(açılış, stop)) → bugünkü kapanış ortalamanın altındaysa yarın sat.
+- Kısmi satış ek bir emirdir: 1,5 $ ek ücret; nakit o gün hesaba döner.
+
+**Maliyet, dönemler, kıyas.** Ek V / AA–AC ile aynı. Koşucunun portföy hesabı kısmi satışsız ve SMA50 ile GRW'yi
+kayıtlı değerlerle birebir yeniden üretmeli; olmazsa koşu geçersiz.
+
+**Ölçütler (önceden sabit).** (para) toplam getiri GRW'den yüksek, iki dönemde de; (risk) en büyük düşüş GRW'ninkinden
+3 puandan fazla kötü değil, iki dönemde de. İkisi birden → GEÇTİ, diğer → KALDI.
+
+**Önceden sabit sonuç.** GEÇTİ = aday: gölgede GRW ile yan yana ileri teste alınır; canlı yalnız kullanıcı kararıyla
+değişir. KALDI → bırakılır; 1/2 satış, SMA10, farklı gün penceresi gibi oynatmalar bu veride denenmez.
+
+**Betimleyici.** Kısmi satış yapılan işlemlerin payı; kazanma oranı, ortalama kazanç / kayıp, en iyi 5 hariç getiri.
+
+**Bilinen sınırlar.** Ek AC'de görüldü: GRW'nin kârı dönem başına ~5 işlemde; çıkışı kısaltmak bu işlemleri erken
+kapatabilir. Bu iki dönemde ~23 fikir denendi; sonuç kanıt değil, en çok adaydır.
