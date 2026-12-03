@@ -1331,3 +1331,32 @@ oranı, kırılım seviyesinin %5 üstünden açılan girişlerin payı.
 Piyasa şartı / kademeli risk: Ek AA ön kaydı ara varyantları bu veride yasakladı. Kısmi satış + başabaş + kısa
 ortalama izi: ayrı ek (kısmi pozisyon muhasebesi gerekir). Boş nakdin faizde / endekste tutulması: kullanıcı kuralı
 gereği ürün dışı (Ek N1 de kalmıştı).
+
+
+# Ek AC sonucu (2026-12-03, SONUÇ GÖRÜLDÜKTEN SONRA yazıldı)
+
+Koşu: `lab/review_ac.py run` (`output/lab_liq/ac_result.json`, `ac_run.log`); ön kayıt SHA256 `ed207eecc4f97ec70b7759238467c2bf23041d2f640fa7c3a63dec92d82fa1c9`
+(commit 78e19bd, koşudan önce). GRW iki dönemde kayıtlı değerlerle birebir yeniden üretildi (assert).
+
+| Varyant | A getiri (düşüş) | B getiri (düşüş) | Hüküm |
+|---|---|---|---|
+| GRW | +36.4% (-21.4) | +64.0% (-22.8) | — |
+| AC1 fren yok | +51.0% (-23.1) | +16.4% (-40.6) | KALDI |
+| AC2 stop tabanı 1 ATR | +30.3% (-22.2) | +10.5% (-24.9) | KALDI |
+| AC3 kovalama sınırı %5 | +11.2% (-18.4) | +3.2% (-28.7) | KALDI |
+
+Üçü de **KALDI**. Betimleyici (GRW'nin aldığı işlemler, A / B): kazanma %33.3 / %17.2; ort. kazanç
+18.67 / 33.19, ort. kayıp -4.58 / -5.32; beklenti 0.677R / 0.477R (kazanan
+4.4R / 7.89R); **en iyi 5 işlem çıkınca portföy -5.1% / -15.7%**; yatırımda kalma
+%43.9 / %47.2; fren girişlerin %45.7 / %72.3'inde devrede (kazananların %60.9 /
+%67.4'i frenliyken alınmış); stop < 1 ATR girişler %17.4 / %28.5 (stop olma %87.5 /
+%84.2, geniş stoplarda %53.5 / %74.3); kırılım seviyesinin %5 üstünden açılan girişler %35.5 /
+%40.4 ve ort. netleri 5.06 / 2.27 (yani kovalama denen girişler ortalamanın üstünde kazandırmış).
+
+**Okuma.** İncelemenin teşhisleri ölçümle doğrulandı (fren çoğu zaman devrede; dar stoplar daha sık stop oluyor),
+ama önerilen düzeltmeler iki dönemde tutarlı kazanç vermedi: fren kaldırılınca A +51 ama B +16 ve düşüş −41. Asıl
+bulgu kırılganlık: GRW'nin kârı dönem başına ~5 işlemde toplanıyor (onlarsız negatif) ve küçük bir boyut/stop
+değişikliği bu işlemlerin ağırlığını değiştirip sonucu +64'ten +10'a indirebiliyor. GRW'nin geçmiş sonucu sağlam
+bir avantaj kanıtı değil; ileri test (≥ 100 işlem) şart.
+
+**Sonuç (önceden sabit kural uygulandı).** Canlı değişmez. Eşik oynatmaları denenmez.
