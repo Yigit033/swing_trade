@@ -1271,3 +1271,24 @@ yıllık portföy getirisi; 10 ve 50 bps maliyet duyarlılığı.
 **Bilinen sınırlar / kirlenme.** GRW bu verinin içinden sonradan seçildi (Ek V betimleyici). Sıkışma eşiği 0.80 2026
 yazında VCE ölçümleriyle (farklı evren, farklı çıkış) seçilmişti; bu veride hiç ayrıca ölçülmedi. Evren 2026'da
 listede olanlar (hayatta kalan yanılgısı).
+
+
+# Ek AB sonucu (2026-12-03, SONUÇ GÖRÜLDÜKTEN SONRA yazıldı)
+
+Koşu: `lab/nsq_ab.py run` (`output/lab_liq/ab_result.json`, `ab_run.log`); ön kayıt SHA256 `5e524a7636ec0dab1814b9fddfc1df238e2c82157bc148506cf77f52428329a0` (commit 95bbf4d,
+koşudan önce). GRW iki dönemde kayıtlı değerlerle birebir yeniden üretildi (assert).
+
+| Dönem | GRW | NSQ (sıkışmasız) | SPY |
+|---|---|---|---|
+| A 2016–2020 | +36.4% (düşüş -21.4, 138 işlem) | +28.7% (düşüş -27.2, 229 işlem) | +102.0% |
+| B 2021–2026 | +64.0% (düşüş -22.8, 267 işlem) | -29.0% (düşüş -60.3, 437 işlem) | +99.2% |
+
+AB1 ✘ (iki dönemde de daha az para), AB2 ✘ (B düşüşü −60), AB3 ✔ ama önemsiz (eklenen n=537, ort. net
+0.316) → **KALDI**.
+
+Betimleyici: sıkışmasız işlemlerin kazanma oranı A %22.8 / B %21.3, medyan net A -3.479 / B -5.327,
+en iyi 5 hariç ort. A -0.968 / B -1.538. Sıkışmasız sinyaller nakdi doldurup sıkışmalı (GRW) sinyalleri dışarıda
+bırakıyor: A'da GRW 138 işlem alırken NSQ içinde yalnız 40 sıkışmalı işlem kalıyor. Yıllık: B'de NSQ 2021 -22.1, 2023 -14.0, 2026 -15.9.
+
+**Sonuç (önceden sabit kural uygulandı).** Canlı değişmez; sıkışma şartı kalır. Ara sıkışma eşikleri ve hacim eşiği
+oynatmaları bu veride denenmez.
