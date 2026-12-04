@@ -9,7 +9,8 @@ from typing import Dict, List, Optional
 import numpy as np
 import pandas as pd
 
-from .rules import PARAMS, PARAMS_GRW, PARAMS_GRWA, PARAMS_H6, PARAMS_H6S, PARAMS_H6SR, PARAMS_MOM
+from .rules import (PARAMS, PARAMS_GRW, PARAMS_GRWA, PARAMS_H6, PARAMS_H6S, PARAMS_H6SR, PARAMS_MOM, PARAMS_SML,
+                    PARAMS_THR)
 
 COST = PARAMS["common"]["cost_pct"]
 GATE = {
@@ -35,6 +36,10 @@ BENCHMARK_BY = {"MOM": PARAMS_MOM["regime_index"], "GRW": PARAMS_GRW["regime_ind
 SIZING_BY = {"GRW": dict(risk=PARAMS_GRW["risk"], cold=PARAMS_GRW["risk_cold"], streak=PARAMS_GRW["cold_streak"],
                          max_frac=PARAMS_GRW["max_frac"])}
 SIZING_BY["GRWA"] = dict(SIZING_BY["GRW"])               # Ek AE: boyut GRW ile aynı
+for _name, _p in (("SML", PARAMS_SML), ("THR", PARAMS_THR)):   # Ek AF: kapı, boyut ve kıyas GRW ile aynı; maliyet 50 bps
+    GATE[_name] = dict(min_closed=_p["min_closed"], min_months=_p["min_months"], max_months=_p["max_months"])
+    COST_BY[_name], FEE_BY[_name], BENCHMARK_BY[_name] = _p["cost_pct"], _p["fee_per_order"], _p["regime_index"]
+    SIZING_BY[_name] = dict(SIZING_BY["GRW"])
 
 
 def boot_ci(df: pd.DataFrame, col: str, n: int = 2000, seed: int = 7):

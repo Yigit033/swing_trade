@@ -33,10 +33,11 @@ class FakeSrc:
         self.grw = {}                                    # Ek W: asof → [dict(ticker, cap, close, low, dv20, key)]
         self.growth = {}                                 # Ek W: sembol → growth_check sonucu
         self.growth_calls = []
+        self.wide = {}                                   # Ek AF: asof → [dict(ticker, kind, cap, close, low, dv20, key)]
 
     def grw_hits(self, asof):
         hits = self.grw.get(asof, [])
-        return dict(hits=[dict(h) for h in hits], stats=dict(candidates=len(hits), fetched=len(hits),
+        return dict(hits=[dict(h) for h in hits], wide=[dict(w) for w in self.wide.get(asof, [])], stats=dict(candidates=len(hits), fetched=len(hits),
                                                            current_bar=len(hits), vce=len(hits), in_pool=len(hits)))
 
     def growth_check(self, ticker, day):

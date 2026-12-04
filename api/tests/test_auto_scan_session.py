@@ -314,6 +314,26 @@ def test_grw_scan_log_records_each_breakout_fate_in_bull(monkeypatch):
                                                                               LOW="ADDED")
 
 
+def test_grw_scan_log_lists_hits_outside_the_main_rule_with_a_growth_note_and_never_buys_them(monkeypatch):
+    """Ek AF: küçük şirket kırılımı (SML) ve hacimli sıçrama (THR) ekrana gelir, sanal hesap almaz; SEC hatası kaydı bozmaz."""
+    from swing_trader.shadow import sources as shadow_src
+    wide = [dict(ticker="SMA", kind="SML", cap=6e8, close=20.0, low=19.5, dv20=8e6, key=0.4),
+            dict(ticker="JMP", kind="THR", cap=4e9, close=31.239, low=28.0, dv20=5e7, key=1.2),
+            dict(ticker="ERR", kind="THR", cap=5e8, close=15.0, low=14.0, dv20=6e6, key=0.1)]
+    tracker, _ = _grw_env(monkeypatch, GRW_HITS[:1], regime="BEAR",
+                          growth={"SMA": dict(known=True, ok=False), "ERR": ConnectionError("sec down")})
+    monkeypatch.setattr(shadow_src, "grw_hits", lambda asof: dict(hits=GRW_HITS[:1], wide=wide, stats=dict(candidates=1)))
+    auto_scan._run_auto_scan_once()
+    (run,) = _log()
+    assert [(w["ticker"], w["kind"], w["outcome"]) for w in run["wide"]] == [
+        ("JMP", "THR", "GROWTH_OK"), ("SMA", "SML", "GROWTH_FAIL"), ("ERR", "THR", "UNKNOWN")]      # 12 aylık getiri sırası
+    assert run["wide"][0] == dict(ticker="JMP", kind="THR", close=31.24, ret_12m=1.2, cap=4e9, outcome="GROWTH_OK")
+    assert run["hits"] == 1 and run["tickers"][0]["outcome"] == "NOT_BULL" and not run.get("deferred")
+    assert not tracker.add_trade_from_signal.called
+    from api.routers import regime
+    assert regime._grw_scans()[0]["wide"] == run["wide"]
+
+
 def test_grw_crash_is_logged_and_legacy_control_still_runs(monkeypatch):
     from swing_trader.shadow import sources as shadow_src
     legacy = [dict(ticker="OLD", entry_price=10.0, position_size=10)]

@@ -38,7 +38,7 @@ def entry_status(strategy: str, market_regime: Optional[str], loop_policy) -> di
 
 
 _SCAN_FIELDS = ("asof", "finished_at", "candidates", "fetched", "current_bar", "vce", "in_pool", "hits", "regime",
-                "deferred", "error", "tickers")
+                "deferred", "error", "tickers", "wide")
 
 
 def _grw_scans(limit: int = 10) -> list:

@@ -104,6 +104,19 @@ PARAMS_GRW_SHA256 = hashlib.sha256(json.dumps(PARAMS_GRW, sort_keys=True, defaul
 PARAMS_GRWA: Dict = dict(PARAMS_GRW, buy_regime=None, base="GRW")
 PARAMS_GRWA_SHA256 = hashlib.sha256(json.dumps(PARAMS_GRWA, sort_keys=True, default=list).encode()).hexdigest()
 
+# Ek AF — GRW'nin bulamadığı iki tür (yalnız gölge; geçmiş sınavda ikisi de KALDI, kullanıcı kararıyla izleniyor).
+# SML: GRW aynen, küçük şirket havuzunda (S). THR: sıkışma şartı olmadan hacimli sıçrama (G ∪ S). Ayrı kilitler.
+PARAMS_SML: Dict = dict(PARAMS_GRW, base="GRW", pool="S", dv20_min=5e6, cap_min=3e8, cap_max=1e9, cost_pct=0.50)
+PARAMS_SML_SHA256 = hashlib.sha256(json.dumps(PARAMS_SML, sort_keys=True, default=list).encode()).hexdigest()
+PARAMS_THR: Dict = dict(PARAMS_GRW, base="GRW", pool="G|S", trigger="rules.check_thrust", excludes="check_vce_breakout",
+                        thr_gain=0.10, thr_rvol=3.0, thr_rvol_days=50, thr_look=20, thr_sma=50,
+                        cap_min=3e8, cost_pct=0.50)
+PARAMS_THR_SHA256 = hashlib.sha256(json.dumps(PARAMS_THR, sort_keys=True, default=list).encode()).hexdigest()
+
+# Çıkışı SMA50'ye bağlı, ``grw_plan`` ile yürüyen kayıtlar → kilitleri (maliyet buradan okunur).
+FAMILY_PARAMS: Dict[str, Dict] = dict(GRW=PARAMS_GRW, GRWA=PARAMS_GRWA, SML=PARAMS_SML, THR=PARAMS_THR)
+GRW_FAMILY = tuple(FAMILY_PARAMS)
+
 # Strateji → (ATR stop katı, en çok seans). None stop = stop yok.
 EXITS: Dict[str, Tuple[Optional[float], int]] = {
     "H4": (C["stop_atr"], C["max_bars"]),
@@ -435,18 +448,38 @@ def mom_decide(facts: Dict[str, Dict], held: Iterable[str], regime: str) -> Dict
 
 # ── GRW: büyüme + kırılım (Ek V / Ek W; lab/pro_rules.pro_trades ile aynı kural) ───────────────
 
-def grw_pool(df: pd.DataFrame, cap: Optional[float]) -> Tuple[bool, Dict]:
+def grw_pool(df: pd.DataFrame, cap: Optional[float], p: Optional[Dict] = None) -> Tuple[bool, Dict]:
     """Havuz G üyeliği, çerçevenin SON barı itibarıyla (fiyat ≥ 10, ort. hacim 63 > 300K, dolar hacim 20 > 10M,
-    piyasa değeri ≥ 1 mlr). ``df``: canlı barlar (bugüne göre düzeltilmiş = o günün gerçek fiyatı)."""
-    p = PARAMS_GRW
+    piyasa değeri ≥ 1 mlr). ``df``: canlı barlar (bugüne göre düzeltilmiş = o günün gerçek fiyatı).
+    ``p`` verilirse o kilidin eşikleri (Ek AF havuz S: ``PARAMS_SML`` — dolar hacim > 5M, 300 mln ≤ değer < 1 mlr)."""
+    p = p or PARAMS_GRW
     c, v = df["Close"].astype(float), df["Volume"].astype(float)
     close = float(c.iloc[-1])
     avgvol = float(v.rolling(p["avgvol63_window"], min_periods=p["avgvol63_min_periods"]).mean().iloc[-1])
     dv = float((c * v).rolling(p["dv20_window"], min_periods=p["dv20_min_periods"]).mean().iloc[-1])
-    cap_ok = cap is not None and np.isfinite(cap) and float(cap) >= p["cap_min"]
+    cap_ok = (cap is not None and np.isfinite(cap) and float(cap) >= p["cap_min"]
+              and (p.get("cap_max") is None or float(cap) < p["cap_max"]))
     ok = bool(np.isfinite(close) and close >= p["price_min"] and np.isfinite(avgvol) and avgvol > p["avgvol63_min"]
               and np.isfinite(dv) and dv > p["dv20_min"] and cap_ok)
     return ok, dict(close=close, avgvol63=avgvol, dv20=dv, cap=None if cap is None else float(cap))
+
+
+def check_thrust(df: pd.DataFrame) -> bool:
+    """Ek AF THR tetiği, çerçevenin SON barında (lab/wide_rules.thrust_mask ile birebir): gün ≥ +%10, hacim ≥ 3 × 50
+    seans ortalaması (son bar dahil), kapanış günün üst yarısında, kapanış önceki 20 seansın en yüksek High'ının ve
+    SMA50'nin üstünde. Sıkışma şartı yok. Eksik/NaN bar → False."""
+    p = PARAMS_THR
+    n = max(p["thr_rvol_days"], p["thr_sma"], p["thr_look"] + 1)
+    if df is None or len(df) < n:
+        return False
+    h, l, c, v = (df[k].to_numpy(dtype=float)[-n:] for k in ("High", "Low", "Close", "Volume"))
+    if not (np.isfinite(h).all() and np.isfinite(l).all() and np.isfinite(c).all() and np.isfinite(v).all()):
+        return False
+    return bool(c[-2] > 0 and c[-1] / c[-2] - 1 >= p["thr_gain"]
+                and v[-1] >= p["thr_rvol"] * v[-p["thr_rvol_days"]:].mean()
+                and c[-1] >= (h[-1] + l[-1]) / 2
+                and c[-1] > h[-p["thr_look"] - 1:-1].max()
+                and c[-1] > c[-p["thr_sma"]:].mean())
 
 
 def grw_plan(frame: pd.DataFrame, signal_day: date) -> Dict:

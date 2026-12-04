@@ -256,9 +256,34 @@ def _grw_and_log(tracker, us) -> dict:
     except Exception as e:
         logger.exception("Auto-scan GRW failed")
         out = dict(asof=last_completed_session().isoformat(), error=f"{e.__class__.__name__}: {e}"[:300])
+    try:
+        _wide_outcomes(out)
+    except Exception:                                   # yalnız gösterim — ana kuralın kaydını asla bozmasın
+        logger.exception("Auto-scan wide list failed")
     out["finished_at"] = datetime.now(timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z")
     grw_scan_log.record(out)
     return out
+
+
+def _wide_outcomes(out: dict) -> None:
+    """Ek AF — ana kural DIŞI isabetlere (küçük şirket kırılımı SML, hacimli sıçrama THR) ekran notu yazar.
+
+    Alım yapmaz. Her isabet için SEC büyüme şartına bakar: GROWTH_OK / GROWTH_FAIL / NO_GROWTH_DATA; SEC'e
+    ulaşılamazsa UNKNOWN. Kayıt ve getiri takibi gölgede (``shadow.runner.run_wide``)."""
+    from datetime import date as _date
+    from swing_trader.shadow import sources as src
+
+    wide = out.get("wide") or []
+    if not wide:
+        return
+    asof = _date.fromisoformat(out["asof"])
+    for w in wide:
+        try:
+            g = src.growth_check(w["ticker"], asof)
+            w["outcome"] = "GROWTH_OK" if g.get("ok") else ("GROWTH_FAIL" if g.get("known") else "NO_GROWTH_DATA")
+        except Exception as e:
+            logger.warning("Auto-scan wide: growth check failed for %s: %s", w.get("ticker"), e)
+            w["outcome"] = "UNKNOWN"
 
 
 def _auto_track_grw(tracker, us) -> dict:
@@ -289,6 +314,10 @@ def _auto_track_grw(tracker, us) -> dict:
         return dict(out, deferred=stats["error"])
     hits = sorted(res.get("hits") or [], key=lambda h: -float(h.get("key") or 0))
     out["hits"] = len(hits)
+    # Ek AF: ana kural dışı isabetler (yalnız ekran; alım yok) — büyüme notu ``_wide_outcomes``'ta eklenir
+    out["wide"] = [dict(ticker=w["ticker"], kind=w["kind"], close=round(float(w["close"]), 2),
+                        ret_12m=round(float(w.get("key") or 0), 4), cap=float(w["cap"]))
+                   for w in sorted(res.get("wide") or [], key=lambda h: -float(h.get("key") or 0))]
     fate = {h["ticker"]: "DEFERRED" for h in hits}
 
     def done(**kw):

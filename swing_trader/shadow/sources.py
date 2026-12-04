@@ -373,7 +373,11 @@ _cik_cache: Dict[str, int] = {}
 
 
 def grw_hits(asof: date) -> Dict:
-    """Havuz G'de VCE kırılımı veren hisseler: {hits: [{ticker, cap, close, low, dv20, key}], stats}.
+    """Havuz G'de VCE kırılımı veren hisseler: {hits: [{ticker, cap, close, low, dv20, key}], wide, stats}.
+
+    ``wide`` (Ek AF, ana kural DIŞI, aynı sorgu ve aynı barlar): ``kind`` = SML (havuz S'de VCE kırılımı) ya da
+    THR (havuz G ∪ S'de sıkışmasız hacimli sıçrama, VCE vermeyenlerde). ``hits`` ve ana kuralın huni sayıları
+    (candidates … in_pool) yalnız piyasa değeri ≥ 1 mlr hisseleri sayar; küçükler ``small_candidates``'ta.
 
     Finviz ön elemesi → canlı 6 aylık barlar → son bar ``asof`` → havuz G (``rules.grw_pool``) VE
     ``check_vce_breakout``. ``key`` = 12 aylık getiri (aynı gün öncelik sırası; hesaplanamıyorsa 0 — lab ile aynı).
@@ -392,48 +396,60 @@ def grw_hits(asof: date) -> Dict:
     if len(filters) < len(GRW_FINVIZ_FILTERS):
         stats["late_universe"] = True
     if u._last_query_errors:
-        return dict(hits=[], stats=dict(stats, error="UNIVERSE_UNAVAILABLE"))
+        return dict(hits=[], wide=[], stats=dict(stats, error="UNIVERSE_UNAVAILABLE"))
     if df is None or len(df) == 0:
-        return dict(hits=[], stats=stats)
+        return dict(hits=[], wide=[], stats=stats)
     caps: Dict[str, float] = {}
     if "Market Cap" in df.columns:
         for t, cap in zip(df["Ticker"].astype(str).str.strip().str.upper(), df["Market Cap"]):
             c = u._parse_market_cap(cap)
-            if c and c >= rules.PARAMS_GRW["cap_min"]:
+            if c and c >= rules.PARAMS_SML["cap_min"]:
                 caps[t] = float(c)
-    stats["candidates"] = len(caps)
+    big = {t for t, c in caps.items() if c >= rules.PARAMS_GRW["cap_min"]}
+    stats["candidates"] = len(big)
+    stats["small_candidates"] = len(caps) - len(big)
     if not caps:
-        return dict(hits=[], stats=stats)
+        return dict(hits=[], wide=[], stats=stats)
     data = DataFetcher().fetch_multiple_stocks_batch(sorted(caps), period="6mo")
-    stats["fetched"] = len(data)
+    stats["fetched"] = sum(1 for t in data if t in big)
     sig = SmallCapSignals()
-    hits = []
+    hits, wide = [], []
     for t, bars in data.items():
         if bars is None or len(bars) < 55:
             continue
         dcol = bars["Date"] if "Date" in bars.columns else pd.Series(bars.index)
         if pd.Timestamp(dcol.iloc[-1]).date() != asof:           # bayat/eksik son bar → bu koşuda karar yok
             continue
-        stats["current_bar"] += 1
-        if not sig.check_vce_breakout(bars)[0]:
+        is_big = t in big
+        stats["current_bar"] += int(is_big)
+        vce = bool(sig.check_vce_breakout(bars)[0])
+        thr = (not vce) and rules.check_thrust(bars)
+        if not (vce or thr):
             continue
-        stats["vce"] += 1
+        stats["vce"] += int(vce and is_big)
         ok, facts = rules.grw_pool(bars, caps.get(t))
-        if not ok:
-            continue
-        stats["in_pool"] += 1
-        hits.append(dict(ticker=t, cap=caps[t], close=facts["close"], low=float(bars["Low"].iloc[-1]),
-                         dv20=facts["dv20"], key=0.0))
-    if hits:                                                     # öncelik: Close_t / Close_{t−252} − 1
-        year = fetch_bars({h["ticker"] for h in hits}, date.fromordinal(asof.toordinal() - 420), asof)
-        for h in hits:
+        small = False
+        if not ok and not is_big:
+            small, facts = rules.grw_pool(bars, caps.get(t), rules.PARAMS_SML)
+        rec = dict(ticker=t, cap=caps[t], close=facts["close"], low=float(bars["Low"].iloc[-1]),
+                   dv20=facts["dv20"], key=0.0)
+        if vce and ok:
+            stats["in_pool"] += 1
+            hits.append(rec)
+        elif vce and small:
+            wide.append(dict(rec, kind="SML"))
+        elif thr and (ok or small):
+            wide.append(dict(rec, kind="THR"))
+    if hits or wide:                                             # öncelik: Close_t / Close_{t−252} − 1
+        year = fetch_bars({h["ticker"] for h in hits + wide}, date.fromordinal(asof.toordinal() - 420), asof)
+        for h in hits + wide:
             b = year.get(h["ticker"])
             if b is None or len(b) == 0:
                 continue
             c = b.dropna(subset=["Close"]).sort_values("Date")["Close"].astype(float)
             if len(c) > 252 and c.iloc[-253] > 0:
                 h["key"] = float(c.iloc[-1] / c.iloc[-253] - 1)
-    return dict(hits=hits, stats=stats)
+    return dict(hits=hits, wide=wide, stats=stats)
 
 
 def _sec_cik(ticker: str) -> Optional[int]:

@@ -44,6 +44,14 @@ const NAMES: Record<string, { title: string; desc: string }> = {
         title: "GRWA · Büyüme + kırılım, piyasa şartı olmadan (GRW'nin rakibi)",
         desc: "GRW ile aynı her şey; tek fark piyasa düşüşteyken ya da kararsızken de alması. Geçmiş testte iki dönemde de daha çok kazandırdı (+%76 ve +%88) ama düşüşü daha derindi (−%29) ve kârı birkaç işlemden geldi; o yüzden canlıya alınmadı (Lab v3 Ek AA). Dışarıdan gelen bir inceleme bu kararı sorguladı; cevabı burada, gerçek zamanlı kayıtla arıyoruz. İşlem açmaz.",
     },
+    SML: {
+        title: "SML · Küçük şirkette büyüme + kırılım (ana kural dışı)",
+        desc: "Ana kuralla aynı her şey; tek fark şirketin küçük olması (piyasa değeri 300 milyon – 1 milyar $). Geçmiş testte tek başına iki dönemde de zarar etti (−%6 ve −%8, az işlem), ana kurala eklenince de daha az kazandırdı (Lab v3 Ek AF: KALDI). Ana kuralın kaçırdığı küçük şirketleri görmek için burada izleniyor. İşlem açmaz.",
+    },
+    THR: {
+        title: "THR · Hacimli sıçrama, sıkışma şartı olmadan (ana kural dışı)",
+        desc: "Büyüyen şirket bir günde en az %10 yükselip normalin en az 3 katı hacimle 20 günün zirvesine çıkıyor; öncesinde sakinleşme aranmıyor (haberle fırlayanlar). Geçmiş testte tek başına iki dönemde de artıdaydı (+%12 ve +%66) ama endeksin altında kaldı; ana kurala eklenince 2021–26'da hesabı eksiye çekti (Lab v3 Ek AF: KALDI). Burada gerçek zamanlı izleniyor. İşlem açmaz.",
+    },
     H6: {
         title: "H6 · Sade VCE (canlı ürünün rakibi)",
         desc: "Canlı evren + sert filtreler + bilanço kapısı + VCE tetiği; RVOL, RSI, Weinstein, skor, rejim, top N, gap, stop yok → ertesi açılış, 8. seans kapanışı.",
@@ -251,7 +259,7 @@ export default function ShadowPage() {
     const [data, setData] = useState<ShadowData | null>(null);
     const [loading, setLoading] = useState(true);
     const [error, setError] = useState("");
-    const [strategy, setStrategy] = useState<"all" | "H5" | "H4" | "H6" | "H6S" | "H6SR" | "MOM" | "GRW" | "GRWA">("all");
+    const [strategy, setStrategy] = useState<"all" | "H5" | "H4" | "H6" | "H6S" | "H6SR" | "MOM" | "GRW" | "GRWA" | "SML" | "THR">("all");
     const [hideSkipped, setHideSkipped] = useState(true);
 
     const load = async () => {
@@ -279,7 +287,7 @@ export default function ShadowPage() {
     if (error) return <div className="card" style={{ color: "var(--danger)" }}>{error}</div>;
     if (!data) return null;
 
-    const ORDER = ["GRW", "GRWA", "MOM", "H6S", "H6SR", "H6", "H5", "H4"];
+    const ORDER = ["GRW", "GRWA", "THR", "SML", "MOM", "H6S", "H6SR", "H6", "H5", "H4"];
     const strategies = data.report
         ? Object.values(data.report.strategies).sort((a, b) => ORDER.indexOf(a.strategy) - ORDER.indexOf(b.strategy))
         : [];
@@ -376,7 +384,7 @@ export default function ShadowPage() {
             <div className="card">
                 <div style={{ display: "flex", gap: 12, alignItems: "center", flexWrap: "wrap", marginBottom: 12 }}>
                     <strong>İşlemler</strong>
-                    {(["all", "GRW", "GRWA", "MOM", "H6S", "H6SR", "H6", "H5", "H4"] as const).map(s => (
+                    {(["all", "GRW", "GRWA", "THR", "SML", "MOM", "H6S", "H6SR", "H6", "H5", "H4"] as const).map(s => (
                         <button key={s} className={strategy === s ? "btn-primary" : "btn-secondary"}
                             style={{ padding: "4px 10px", fontSize: 12 }} onClick={() => setStrategy(s)}>
                             {s === "all" ? "Tümü" : s}

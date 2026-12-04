@@ -77,6 +77,14 @@ const OUTCOME: Record<string, { text: string; color: string }> = {
   DEFERRED: { text: "ertelendi, yeniden denenecek", color: "var(--yellow)" },
 };
 
+const WIDE_KIND: Record<string, string> = { SML: "küçük şirket kırılımı", THR: "hacimli sıçrama" };
+const WIDE_OUTCOME: Record<string, { text: string; color: string }> = {
+  GROWTH_OK: { text: "büyüme tutuyor", color: "var(--green)" },
+  GROWTH_FAIL: { text: "büyüme şartı yok", color: "var(--text-muted)" },
+  NO_GROWTH_DATA: { text: "büyüme verisi yok", color: "var(--text-muted)" },
+  UNKNOWN: { text: "büyüme bilgisi alınamadı", color: "var(--text-muted)" },
+};
+
 /** Ana kural (GRW) ne buldu: piyasa şartına ne kadar uzağız + son seansların hunisi ve kırılım veren hisseler. */
 function GrwScanCard({ regime }: { regime: RegimeData }) {
   const scans = regime.entries?.scans ?? [];
@@ -108,7 +116,7 @@ function GrwScanCard({ regime }: { regime: RegimeData }) {
         <div style={{ overflowX: "auto" }}>
           <table className="data-table" style={{ fontSize: "0.78rem", width: "100%" }}>
             <thead>
-              <tr><th>Seans</th><th>Taranan</th><th>Kırılım</th><th>Hisseler</th></tr>
+              <tr><th>Seans</th><th>Taranan</th><th>Kırılım</th><th>Hisseler</th><th>Ana kural dışı (yalnız izleme)</th></tr>
             </thead>
             <tbody>
               {scans.map((s: GrwScan) => (
@@ -130,6 +138,18 @@ function GrwScanCard({ regime }: { regime: RegimeData }) {
                         );
                       })}
                   </td>
+                  <td>
+                    {!(s.wide?.length) ? <span style={{ color: "var(--text-muted)" }}>—</span>
+                      : s.wide!.map((w) => {
+                        const o = WIDE_OUTCOME[w.outcome ?? "UNKNOWN"] ?? { text: w.outcome ?? "", color: "var(--text-muted)" };
+                        return (
+                          <div key={`${w.kind}-${w.ticker}`}>
+                            <b>{w.ticker}</b> ${w.close.toFixed(2)} · {WIDE_KIND[w.kind] ?? w.kind}
+                            {" · "}<span style={{ color: o.color }}>{o.text}</span>
+                          </div>
+                        );
+                      })}
+                  </td>
                 </tr>
               ))}
             </tbody>
@@ -139,6 +159,9 @@ function GrwScanCard({ regime }: { regime: RegimeData }) {
       <div style={{ fontSize: "0.72rem", color: "var(--text-muted)", marginTop: 10, lineHeight: 1.5 }}>
         Kural seçicidir: her gece ~100–400 büyük hisse taranır, sıkışmadan sonra hacimli kırılım veren genelde 0–3 tanedir.
         Geçmişte yükseliş aylarında ayda ortalama ~6–10 sinyal çıktı, nakit sınırıyla ~4–6&apos;sı alındı. Düşüş dönemlerinde haftalarca alım olmaması kuralın kendisidir, arıza değildir.
+        {" "}<b>Ana kural dışı</b> sütunu, ana kuralın bakmadığı iki türü gösterir: 1 milyar $ altı şirketlerde aynı kırılım ve sıkışma olmadan
+        günde en az +%10 / 3 kat hacimle sıçrayan hisseler. Sanal hesap bunları almaz; geçmiş testte ana kurala eklenince iki dönemde de daha az
+        kazandırdılar. Sonuçları Gölge Sinyaller sayfasında ayrı ayrı izlenir.
       </div>
     </div>
   );

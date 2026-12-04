@@ -402,6 +402,8 @@ export interface GrwScan {
     deferred?: string | null;
     error?: string | null;
     tickers?: { ticker: string; close: number; ret_12m: number; outcome: string }[];
+    /** Ek AF — ana kural DIŞI isabetler (alım yok; gölgede izlenir): SML küçük şirket kırılımı, THR hacimli sıçrama. */
+    wide?: { ticker: string; kind: "SML" | "THR"; close: number; ret_12m: number; cap?: number; outcome?: string }[];
 }
 
 export const getCurrentRegime = (): Promise<RegimeData> =>

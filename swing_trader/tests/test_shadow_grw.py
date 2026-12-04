@@ -415,7 +415,8 @@ def test_report_portfolio_sizes_by_risk_like_the_lab():
 
 
 def test_other_strategies_keep_fixed_ten_percent_sizing():
-    assert set(report.SIZING_BY) == {"GRW", "GRWA"} and report.SIZING_BY["GRWA"] == report.SIZING_BY["GRW"]
+    assert set(report.SIZING_BY) == set(rules.GRW_FAMILY) == {"GRW", "GRWA", "SML", "THR"}
+    assert all(report.SIZING_BY[k] == report.SIZING_BY["GRW"] for k in rules.GRW_FAMILY)
     days = rules.sessions_between(date(2025, 6, 2), date(2025, 6, 30))
     iso = [d.isoformat() for d in days]
     row = dict(_trade("A", iso[1], iso[5], 100.0, 110.0, 98.0), strategy="H6S")
@@ -454,3 +455,132 @@ def test_no_brake_account_sizes_every_trade_at_full_risk():
     brake = report.portfolio(rows, days, cost=0.20, fee=1.5, sizing=s)
     free = report.portfolio(rows, days, cost=0.20, fee=1.5, sizing=dict(s, cold=s["risk"]))
     assert free["taken"] == brake["taken"] == 3 and free["total_pct"] > brake["total_pct"]
+
+
+# ── Ek AF: ana kural dışı iki tür (SML küçük şirket kırılımı, THR hacimli sıçrama) ───────────────────────────
+
+def test_wide_kinds_have_their_own_locks_and_small_company_cost():
+    assert len({rules.PARAMS_GRW_SHA256, rules.PARAMS_GRWA_SHA256, rules.PARAMS_SML_SHA256, rules.PARAMS_THR_SHA256}) == 4
+    assert (rules.PARAMS_SML["cap_min"], rules.PARAMS_SML["cap_max"], rules.PARAMS_SML["dv20_min"]) == (3e8, 1e9, 5e6)
+    assert report.COST_BY["SML"] == report.COST_BY["THR"] == 0.50 and report.COST_BY["GRW"] == 0.20
+    assert report.BENCHMARK_BY["THR"] == "SPY" and report.GATE["SML"] == report.GATE["GRW"]
+
+
+@pytest.mark.parametrize("price,volume,cap,want", [
+    (20.0, 4e5, 5e8, True),                               # dolar hacim 8M: havuz G'ye yetmez, havuz S'ye yeter
+    (20.0, 4e5, 2.9e8, False),                            # piyasa değeri < 300 mln
+    (20.0, 4e5, 1e9, False),                              # ≥ 1 mlr → küçük değil
+    (12.0, 4e5, 5e8, False),                              # dolar hacim 4.8M ≤ 5M
+    (9.0, 2e6, 5e8, False),                               # fiyat < 10
+])
+def test_pool_s_membership(price, volume, cap, want):
+    assert rules.grw_pool(_df(price=price, volume=volume), cap, rules.PARAMS_SML)[0] is want
+
+
+def test_thrust_trigger_reproduces_the_lab_mask():
+    """Canlı ``check_thrust`` (son bar) ↔ lab ``thrust_mask`` (panel): her gün aynı karar, sıçramalar dahil."""
+    from lab import wide_rules
+    rng = np.random.default_rng(11)
+    n = 320
+    c = 30 * np.exp(np.cumsum(rng.normal(0.001, 0.02, n)))
+    v = rng.uniform(4e5, 9e5, n)
+    for i in rng.choice(np.arange(70, n), 25, replace=False):          # sıçrama günleri: +%8…+%20, hacim 2–6 kat
+        c[i:] *= 1 + rng.uniform(0.08, 0.20)
+        v[i] *= rng.uniform(2.0, 6.0)
+    pc = np.r_[c[0], c[:-1]]
+    h = np.maximum(c, pc) * (1 + rng.uniform(0, 0.03, n))
+    lo = np.minimum(c, pc) * (1 - rng.uniform(0, 0.03, n))
+    df = pd.DataFrame(dict(Open=pc, High=h, Low=lo, Close=c, Volume=v))
+    mask = wide_rules.thrust_mask({k: df[[k]].rename(columns={k: "X"}) for k in ("High", "Low", "Close", "Volume")})["X"]
+    live = [rules.check_thrust(df.iloc[:i + 1]) for i in range(n)]
+    assert live == [bool(x) for x in mask.fillna(False)]
+    assert 3 <= sum(live) <= 25                                         # test gerçekten sıçrama içeriyor
+    assert (rules.PARAMS_THR["thr_gain"], rules.PARAMS_THR["thr_rvol"]) == (wide_rules.THR_GAIN, wide_rules.THR_RVOL)
+    bad = df.iloc[:200].copy()
+    bad.iloc[-3, bad.columns.get_loc("Volume")] = np.nan
+    assert rules.check_thrust(bad) is False and rules.check_thrust(df.iloc[:30]) is False
+
+
+def _wide(t, kind, key=0.5, cap=6e8):
+    return dict(ticker=t, kind=kind, cap=cap, close=22.0, low=21.8, dv20=8e6, key=key)
+
+
+def test_wide_kinds_are_recorded_in_their_own_ledgers_without_touching_the_main_rule(tmp_path):
+    L, src = _ledger(tmp_path), FakeSrc()
+    src.grw = {ASOF: [_hit("ABC", 0.9)]}
+    src.wide = {ASOF: [_wide("SMA", "SML"), _wide("JMP", "THR", 0.8, cap=4e9), _wide("FLT", "THR", 0.3)]}
+    src.growth = {"ABC": OK, "SMA": OK, "JMP": OK, "FLT": dict(known=True, ok=False, sales_growth_pct=2.0)}
+    out = _run(L, src, 2025, 6, 16)
+    assert (out["SML"]["hits"], out["SML"]["PENDING"], out["SML"]["regime"]) == (1, 1, "BULL")
+    assert (out["THR"]["hits"], out["THR"]["PENDING"], out["THR"]["GROWTH_FAIL"]) == (2, 1, 1)
+    assert {t["ticker"]: t["status"] for t in L.trades("THR")} == {"JMP": "PENDING", "FLT": "SKIPPED"}
+    assert [(t["ticker"], t["status"], t["details"]["cap"]) for t in L.trades("SML")] == [("SMA", "PENDING", 6e8)]
+    assert [t["ticker"] for t in L.trades("GRW")] == ["ABC"] and [t["ticker"] for t in L.trades("GRWA")] == ["ABC"]
+    assert L.get_meta("params_thr_sha256") == rules.PARAMS_THR_SHA256 and L.get_meta("sml_live_start") == "2025-06-13"
+    rep = L.get_meta("report")["strategies"]
+    assert (rep["SML"]["cost_pct"], rep["THR"]["cost_pct"], rep["THR"]["benchmark"]) == (0.5, 0.5, "SPY")
+    assert rep["THR"]["sizing"] == rep["GRW"]["sizing"] and rep["SML"]["gate"]["need_closed"] == 60
+    assert not [i for i in runner.run_health(L, now=datetime(2025, 6, 16, 7, 5, tzinfo=NY))["issues"]
+                if "SML" in i or "THR" in i]
+    _run(L, src, 2025, 6, 16)                                               # ikinci koşu: çift kayıt yok
+    assert (len(L.trades("THR")), len(L.trades("SML"))) == (2, 1)
+
+
+def test_wide_kinds_wait_for_the_market_but_still_report_growth(tmp_path, monkeypatch):
+    L, src = _ledger(tmp_path), FakeSrc()
+    src.wide = {ASOF: [_wide("JMP", "THR"), _wide("FLT", "THR", 0.2)]}
+    src.growth = {"JMP": OK}                                                # FLT: veri yok
+    monkeypatch.setattr(runner, "_regime_on", lambda bars, index, day: dict(regime="CAUTION"))
+    out = _run(L, src, 2025, 6, 16)
+    assert (out["THR"]["NOT_BULL"], out["THR"]["NO_GROWTH_DATA"], out["SML"]) == (1, 1, dict(hits=0, added=0))
+    rows = {t["ticker"]: t for t in L.trades("THR")}
+    assert (rows["JMP"]["status"], rows["JMP"]["reason"]) == ("SKIPPED", "NOT_BULL")
+    assert rows["JMP"]["details"]["growth"]["sales_growth_pct"] == 40.0 and rows["JMP"]["details"]["regime"] == "CAUTION"
+    assert rows["FLT"]["reason"] == "NO_GROWTH_DATA"
+
+
+def test_wide_kinds_defer_when_sec_is_unreachable_and_stop_on_a_changed_lock(tmp_path, monkeypatch):
+    L, src = _ledger(tmp_path), FakeSrc()
+    src.wide = {ASOF: [_wide("JMP", "THR"), _wide("SMA", "SML")]}
+
+    def boom(ticker, day):
+        raise ConnectionError("sec down")
+    monkeypatch.setattr(src, "growth_check", boom)
+    out = _run(L, src, 2025, 6, 16)
+    assert out["THR"]["deferred"] == out["SML"]["deferred"] == "SEC_UNAVAILABLE" and not L.trades("THR")
+    h = runner.run_health(L, now=datetime(2025, 6, 16, 7, 5, tzinfo=NY))
+    assert "THR: SEC_UNAVAILABLE" in h["issues"] and not h["complete"]
+    L.set_meta("params_thr_sha256", "x")
+    out = runner.run_wide(L, FakeSrc(), ASOF, datetime(2025, 6, 16, 7, 0, tzinfo=NY), dict(wide=[], stats={}))
+    assert out["THR"] == dict(error="THR_PARAMS_CHANGED_WITHOUT_PREREGISTRATION") and out["SML"] == dict(hits=0, added=0)
+
+
+def test_nightly_query_splits_breakouts_into_main_rule_small_company_and_thrust(monkeypatch):
+    """Tek Finviz sorgusu + tek bar indirmesi: ≥ 1 mlr VCE → ana kural; < 1 mlr VCE → SML; VCE'siz sıçrama → THR."""
+    from swing_trader.data import fetcher
+    from swing_trader.shadow import sources as s
+    from swing_trader.small_cap import signals, universe
+    asof = date(2026, 12, 3)
+    days = pd.bdate_range(end=pd.Timestamp(asof), periods=130)
+
+    def bars(price, volume):
+        return pd.DataFrame(dict(Date=days, Open=price, High=price, Low=price * 0.99, Close=price, Volume=volume))
+    data = dict(BIGV=bars(50.0, 1e6), SMLV=bars(20.0, 4e5), SMLT=bars(20.0, 4e5), BIGT=bars(50.0, 1e6),
+                TINY=bars(20.0, 4e5), FLAT=bars(50.0, 1e6), THIN=bars(12.0, 3.5e5))
+    caps = dict(BIGV="5.0B", SMLV="600.0M", SMLT="700.0M", BIGT="3.0B", TINY="250.0M", FLAT="9.0B", THIN="500.0M")
+    monkeypatch.setattr(universe.SmallCapUniverse, "_run_finviz_query", lambda self, f, name: pd.DataFrame(
+        {"Ticker": list(caps), "Market Cap": list(caps.values())}))
+    monkeypatch.setattr(fetcher.DataFetcher, "fetch_multiple_stocks_batch",
+                        lambda self, tickers, period="6mo": {t: data[t] for t in tickers})
+    vce, thr = {"BIGV", "SMLV", "THIN"}, {"SMLT", "BIGT", "BIGV"}
+    which = {id(df): t for t, df in data.items()}
+    monkeypatch.setattr(signals.SmallCapSignals, "check_vce_breakout", lambda self, df: (which[id(df)] in vce, {}))
+    monkeypatch.setattr(rules, "check_thrust", lambda df: which[id(df)] in thr)
+    monkeypatch.setattr(s, "fetch_bars", lambda tickers, a, b: {})
+    monkeypatch.setattr(s, "finviz_is_late", lambda asof, now=None: False)
+    res = s.grw_hits(asof)
+    assert [h["ticker"] for h in res["hits"]] == ["BIGV"]                                # VCE önceliklidir (THR sayılmaz)
+    assert sorted((w["ticker"], w["kind"]) for w in res["wide"]) == [("BIGT", "THR"), ("SMLT", "THR"), ("SMLV", "SML")]
+    st = res["stats"]                                                                    # TINY < 300 mln: hiç indirilmez
+    assert (st["candidates"], st["small_candidates"], st["fetched"], st["current_bar"], st["vce"], st["in_pool"]) == (
+        3, 3, 3, 3, 1, 1)                                                                # THIN: VCE var ama dolar hacim 4.2M
