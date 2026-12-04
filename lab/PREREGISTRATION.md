@@ -1425,3 +1425,55 @@ hariç -10.5% / -30.4%. Kısa ortalama izi kazanma oranını yükseltiyor ama b�
 kapatıyor; GRW'nin kârı tam da o uzun tutulan birkaç işlemden geldiği için sonuç sıfıra iniyor.
 
 **Sonuç (önceden sabit kural uygulandı).** Canlı değişmez. 1/2 satış, SMA10, farklı gün penceresi denenmez.
+
+# Ek AF — Geniş av: ana kuralın bulamadığı üç tür (SML küçük şirket, THR sıçrama, PBK geri çekilme dönüşü)
+
+**Yazıldığı an:** 2026-12-04, kullanıcı kararıyla ("bulamadığımız hisseleri de bulabilecek hale getirelim"), bu üç
+kuralın hiçbir getirisi görülmeden. Görülenler: Ek V–AD'nin tamamı; özellikle (AB) sıkışmasız kırılım KALDI, (AC3)
+kırılım seviyesinin %5 üstünden açılan girişler ortalamanın üstünde kazandırdı, (T) panik dipleri KALDI, (R, lab v3)
+küçük hisselerde VCE maliyeti aşamadı. Koşudan önce yalnız üye sayısına bakıldı (getiri yok): havuz S günde ortalama
+67 (A) / 94 (B) üye, havuz G 1033 / 1486; büyüme verisi S'de %76–78.
+
+**Ortak (üçü için de GRW aynen).** SEC büyüme şartı, SPY rejimi BULL, giriş t+1 açılış, stop = max(Low_t, giriş × 0,92),
+çıkış kapanış < SMA50 → ertesi açılış, boyut (%1 risk, 2 zarardan sonra %0,5, en çok %25), aynı gün sırası 12 aylık
+getiri, hisse başına tek açık pozisyon. Maliyet: piyasa değeri ≥ 1 mlr $ → 20 bps, < 1 mlr $ → **50 bps** (projenin
+küçük hisse standardı) + 1,5 $/emir. Dönemler A 2016-01-04 → 2020-12-31, B 2021-01-04 → 2026-11-20; kök `output/lab_liq`.
+
+**Havuz S (küçük).** O günün gerçek değerleriyle: fiyat ≥ 10 $, 63 seans ortalama hacim > 300K, 20 seans ortalama dolar
+hacim > 5M $, 300 mln $ ≤ piyasa değeri < 1 mlr $. Havuz G = GRW'nin havuzu (≥ 1 mlr $, dolar hacim > 10M $).
+
+**SML — küçük büyüme kırılımı.** GRW'nin tetiği (VCE, aynen), havuz S'de.
+
+**THR — haberle/hacimle sıçrama (sıkışma şartı yok).** Havuz G ∪ S'de, t günü: Close_t / Close_{t−1} − 1 ≥ **%10**;
+Hacim_t ≥ **3 ×** 50 seans ortalama hacim (t dahil); Close_t ≥ (High_t + Low_t) / 2; Close_t > önceki 20 seansın en
+yüksek High'ı; Close_t > SMA50. Aynı gün VCE de veren hisse THR sayılmaz (GRW ya da SML'dir).
+
+**PBK — yükselen eğilimde geri çekilme dönüşü.** Havuz G ∪ S'de, t günü: Close > SMA200; SMA50 > SMA200;
+SMA50_t > SMA50_{t−10}; Close ≥ 0,75 × 252 seansın en yüksek High'ı; son 5 seansın (t−4 … t) en düşük Low'u hem
+≤ 0,92 × (t'den önceki 20 seansın en yüksek High'ı) hem ≤ 1,03 × SMA50_t; dönüş günü: Close_t > High_{t−1},
+Close_t > Close_{t−1}, Close_t > SMA50_t, Hacim_t ≥ 50 seans ortalama hacim. Aynı gün VCE ya da THR veren hisse PBK
+sayılmaz.
+
+**Sınav (her tür için ayrı).** "GRW + tür" = tek 10.000 $ hesap, GRW sinyalleri ile o türün sinyallerinin birleşimi.
+Koşucunun portföy hesabı yalnız GRW sinyalleriyle kayıtlı GRW sonucunu birebir yeniden üretmeli; olmazsa koşu geçersiz.
+
+**Ölçütler (önceden sabit; Ek AB–AD ile aynı).** (para) toplam getiri GRW'den yüksek, iki dönemde de; (risk) en büyük
+düşüş GRW'ninkinden 3 puandan fazla kötü değil, iki dönemde de. İkisi birden → GEÇTİ, diğer → KALDI.
+
+**Betimleyici (hükmü değiştirmez).** Her türün tek başına hesabı (işlem sayısı, kazanma oranı, toplam, düşüş); üçünün
+GRW ile tek hesapta birleşimi; SPY al-tut.
+
+**Önceden sabit sonuç.**
+- Kullanıcı kararı gereği **SML ve THR hüküm ne olursa olsun gölgeye girer**: ayrı kayıt, ayrı kilit, GRW'nin gece
+  sorgusunu paylaşır (ek sorgu yok), ana sayfadaki tarama kartında "ana kural dışı" etiketiyle ve geçmiş sınav
+  hükmüyle birlikte gösterilir. Gölgede BULL dışı günlerde de büyüme şartına bakılır (gösterim için) ama kayıt
+  SKIPPED/NOT_BULL olur. Gölge maliyeti: SML 50 bps; THR temkinli tek değer 50 bps. Kapı GRW ile aynı (24 ay + 60 işlem).
+- **PBK ikinci bir gece sorgusu gerektirir → yalnız GEÇTİ ise gölgeye alınır.**
+- GEÇTİ = canlı ana kuralı genişletmek için aday; karar kullanıcıda. Bu iki dönemde ~27. fikir: GEÇTİ bile kanıt
+  değildir, ileri test hakkıdır.
+- KALDI → eşik oynatması (%10, 3×, %8, 300 mln $ …) bu veride denenmez.
+
+**Bilinen sınırlar.** Havuz S dar ve survivorship'e en açık kısım (2026'da listede olan küçük şirketler); küçük
+şirketlerde XBRL büyüme verisi eksikse hisse elenir. THR'de bilanço günü dosyası çoğu kez sinyal gününden sonra
+gelir → büyüme şartı bir önceki çeyreğe bakar. PBK'nın eşikleri yayımlanmış "50 günlük ortalamaya geri çekilme"
+tarifinin tek bir yorumudur.
