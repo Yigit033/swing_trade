@@ -67,11 +67,11 @@ def build_orders(trades: List[Dict], today: date, account: float, cost_pct: floa
     işlemlerinin net sonucu (Ek M)."""
     from swing_trader.paper_trading.costs import account_equity
     from swing_trader.paper_trading.risk_rules import loss_streak_active
-    from swing_trader.paper_trading.storage import strategy_of
+    from swing_trader.paper_trading.storage import is_trend_hold, strategy_of
     from swing_trader.shadow.rules import PARAMS_GRW, PARAMS_H6S
     from swing_trader.utils.market_calendar import is_trading_day, next_trading_day
 
-    grw = strategy == "GRW"
+    grw = is_trend_hold(strategy)                       # GRW ve sıçrama hesabı THR: aynı emir kuralları
     hold, k = int(PARAMS_H6S["hold_sessions"]), float(PARAMS_H6S["stop_atr"])
     max_stop = float(PARAMS_GRW["max_stop"])
     session = today if is_trading_day(today) else next_trading_day(today)
@@ -144,4 +144,5 @@ def get_orders():
     out = build_orders(*args)
     old = build_orders(*args, strategy="H6S")
     out["legacy_h6s"] = old if (old["buy"] or old["sell"] or old["hold"]) else None
+    out["thr"] = build_orders(*args, strategy="THR")    # Ek AG: sıçrama hesabı (ayrı sanal hesap, aynı emir kuralları)
     return out

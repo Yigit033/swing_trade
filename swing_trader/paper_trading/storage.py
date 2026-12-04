@@ -28,6 +28,16 @@ def strategy_of(trade) -> str:
     return str((trade or {}).get("strategy") or LEGACY).upper()
 
 
+# Aynı motorla yürüyen sanal hesaplar: açılışta giriş, stop = max(sinyal günü dibi, giriş − %8), kapanış 50 günlük
+# ortalamanın altına inince ertesi açılışta satış. GRW = ana kural (Ek W); THR = sıçrama hesabı (Ek AF / AG).
+TREND_HOLD = ("GRW", "THR")
+
+
+def is_trend_hold(trade_or_strategy) -> bool:
+    s = trade_or_strategy.get("strategy") if isinstance(trade_or_strategy, dict) else trade_or_strategy
+    return str(s or "").upper() in TREND_HOLD
+
+
 def _migrate_execution_columns(cursor, postgres: bool):
     """Add nullable columns transactionally; never update historical rows.
 

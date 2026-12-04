@@ -130,7 +130,7 @@ export default function PerformancePage() {
             <h1 className="page-title gradient-text">Performance Analytics</h1>
             <p className="page-subtitle">Grafikler ve en iyi/kötü işlem, API’nin son 30 kapanış kaydı içindeki gerçekleşmiş işlemlerle sınırlıdır.</p>
             <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center", marginBottom: 16 }}>
-                {([["GRW", "GRW · Büyüme + kırılım (ana strateji)"], ["LEGACY", "Eski kurallar (kontrol grubu)"], ["H6S", "H6S (eski ana kural)"], ["ALL", "Tümü"]] as const).map(([k, label]) => (
+                {([["GRW", "GRW · Büyüme + kırılım (ana strateji)"], ["THR", "THR · Hacimli sıçrama (ayrı hesap)"], ["LEGACY", "Eski kurallar (kontrol grubu)"], ["H6S", "H6S (eski ana kural)"], ["ALL", "Tümü"]] as const).map(([k, label]) => (
                     <button key={k} className={view === k ? "btn-primary" : "btn-secondary"}
                         style={{ padding: "4px 12px", fontSize: 12 }} onClick={() => setView(k)}>{label}</button>
                 ))}

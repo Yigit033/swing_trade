@@ -22,7 +22,7 @@ from datetime import datetime, timedelta, date
 
 from zoneinfo import ZoneInfo
 
-from .storage import PaperTradeStorage
+from .storage import PaperTradeStorage, is_trend_hold
 
 if TYPE_CHECKING:
     import pandas as pd
@@ -350,7 +350,7 @@ class PaperTradeTracker:
             return trade
         today = datetime.now(tz=_NYSE_TZ).strftime('%Y-%m-%d')
         start = trade['entry_date'][:10]
-        grw = str(trade.get('strategy') or '').upper() == 'GRW'
+        grw = is_trend_hold(trade)
         if grw:      # çıkış kuralı 50 günlük ortalamaya bakar → girişten önceki barlar da gerekir
             start = (datetime.strptime(start, '%Y-%m-%d') - timedelta(days=GRW_HISTORY_DAYS)).strftime('%Y-%m-%d')
         history = self.fetch_price_history(trade['ticker'], start, today, auto_adjust=not grw)
@@ -426,8 +426,8 @@ class PaperTradeTracker:
         strategy = str(signal.get('strategy') or 'LEGACY').upper()
         if strategy == 'H6S':
             return self._add_h6s_trade(signal, signal_price, signal_date_str, user_id)
-        if strategy == 'GRW':
-            return self._add_grw_trade(signal, signal_price, signal_date_str, user_id)
+        if is_trend_hold(strategy):
+            return self._add_grw_trade(signal, signal_price, signal_date_str, user_id, strategy=strategy)
 
         # Calculate ATR for trailing stop
         atr = 0
@@ -534,8 +534,9 @@ class PaperTradeTracker:
         return self.storage.add_trade(trade, user_id)
 
     def _add_grw_trade(self, signal: Dict, signal_price: float, signal_date_str: str,
-                       user_id: Optional[str]) -> int:
+                       user_id: Optional[str], strategy: str = 'GRW') -> int:
         """GRW (Lab v3 Ek W) PENDING kaydı: hedef ve süre sınırı yok; stop açılışta kesinleşir.
+        ``strategy`` = 'THR' ise aynı kayıt sıçrama hesabına yazılır (Ek AG; motor aynı).
 
         PENDING iken ``initial_stop`` = kırılım gününün dibi (stopun tabanı; açılış bunun altındaysa işlem
         yok), ``stop_loss`` = sinyal kapanışına göre tahmin. Açılış onayında ikisi de kesin stop olur.
@@ -543,9 +544,9 @@ class PaperTradeTracker:
         from ..shadow.rules import PARAMS_GRW
         low = float(signal.get('signal_low') or 0)
         if not 0 < low < signal_price:
-            logger.warning("%s: GRW signal without a usable signal-day low — not created", signal['ticker'])
+            logger.warning("%s: %s signal without a usable signal-day low — not created", signal['ticker'], strategy)
             return 0
-        if self.storage.check_duplicate(signal['ticker'], user_id=user_id, strategy='GRW'):
+        if self.storage.check_duplicate(signal['ticker'], user_id=user_id, strategy=strategy):
             return -1
         est = round(max(low, (1 - PARAMS_GRW['max_stop']) * signal_price), 2)
         trade = {
@@ -557,8 +558,8 @@ class PaperTradeTracker:
             'swing_type': 'A', 'quality_score': 0,
             'position_size': int(signal.get('position_size') or 0),
             'max_hold_days': 0,                              # süre sınırı yok
-            'atr': 0.0, 'status': 'PENDING', 'strategy': 'GRW',
-            'notes': (f"GRW PENDING — ertesi açılışta girilir. Açılış ${low:.2f} ya da altındaysa işlem yok. "
+            'atr': 0.0, 'status': 'PENDING', 'strategy': strategy,
+            'notes': (f"{strategy} PENDING — ertesi açılışta girilir. Açılış ${low:.2f} ya da altındaysa işlem yok. "
                       f"Stop = max(${low:.2f}, açılış − %{PARAMS_GRW['max_stop'] * 100:.0f}); kapanış "
                       f"{PARAMS_GRW['sma']} günlük ortalamanın altına inince ertesi açılışta satış. "
                       f"SPY rejimi: {signal.get('regime', '?')}"),
@@ -603,7 +604,7 @@ class PaperTradeTracker:
                 fetch_end = end_cap.strftime('%Y-%m-%d')
                 price_data = self.fetch_price_history(
                     ticker, fetch_start, fetch_end,
-                    auto_adjust=str(trade.get('strategy') or '').upper() != 'GRW')
+                    auto_adjust=not is_trend_hold(trade))
                 
                 if price_data is None or len(price_data) == 0:
                     if stale:
@@ -681,7 +682,7 @@ class PaperTradeTracker:
                     results.append(trade)
                     continue
 
-                if str(trade.get('strategy') or '').upper() == 'GRW':
+                if is_trend_hold(trade):
                     from ..shadow.rules import PARAMS_GRW
                     low = float(trade.get('initial_stop') or 0)          # PENDING: kırılım gününün dibi
                     entry_px = round(open_price, 2)

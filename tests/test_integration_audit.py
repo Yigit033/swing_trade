@@ -280,3 +280,24 @@ def test_midas_orders_grw_half_risk_after_two_losses():
     o = build_orders(losers, _d(2026, 11, 23), 10000.0)
     assert o["loss_streak_brake"] is True and o["risk_pct"] == 0.5
     assert build_orders(losers[:1], _d(2026, 11, 23), 10000.0)["risk_pct"] == 1.0
+
+
+def test_midas_orders_thrust_account_is_separate_and_uses_the_main_rule_order_rules():
+    """Ek AG: sıçrama hesabı (THR) kendi nakdi ve kendi freniyle; AL / SAT / TUT kuralları ana kuralla aynı."""
+    import json as _json
+    from datetime import date as _d
+    from api.routers.orders import build_orders
+    rows = [dict(id=1, ticker='JMP', status='PENDING', strategy='THR', entry_date='2026-11-20 16:40',
+                 signal_price=30.0, entry_price=30.0, position_size=66, initial_stop=28.5, stop_loss=28.5),
+            dict(id=2, ticker='OUT', status='OPEN', strategy='THR', entry_date='2026-10-13T13:30:00Z',
+                 entry_price=30.0, position_size=10, stop_loss=28.5,
+                 execution_state=_json.dumps(dict(version=1, sell_next=True))),
+            dict(id=3, ticker='MAIN', status='OPEN', strategy='GRW', entry_date='2026-11-10T14:30:00Z',
+                 entry_price=20.0, position_size=60, stop_loss=18.4, execution_state=_json.dumps(dict(version=1)))]
+    t = build_orders(rows, _d(2026, 11, 23), 10000.0, strategy="THR")
+    assert (t['strategy'], t['max_stop_pct'], t['risk_pct'], t['sma']) == ('THR', 8.0, 1.0, 50)
+    assert [(b['ticker'], b['signal_low'], b['est_stop'], b['sell_day']) for b in t['buy']] == [('JMP', 28.5, 28.5, None)]
+    assert [r['ticker'] for r in t['sell']] == ['OUT'] and t['hold'] == []
+    assert t['held'] == 66 * 30.0 + 300 and t['free'] == 10000 - t['held']
+    g = build_orders(rows, _d(2026, 11, 23), 10000.0)
+    assert [r['ticker'] for r in g['hold']] == ['MAIN'] and g['buy'] == [] and g['held'] == 1200

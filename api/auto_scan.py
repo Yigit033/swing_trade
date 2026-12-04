@@ -260,6 +260,14 @@ def _grw_and_log(tracker, us) -> dict:
         _wide_outcomes(out)
     except Exception:                                   # yalnız gösterim — ana kuralın kaydını asla bozmasın
         logger.exception("Auto-scan wide list failed")
+    try:
+        if out.get("wide") and not out.get("error"):
+            out["thr"] = _auto_track_thr(tracker, us, out)
+            if out["thr"].get("deferred") and not out.get("deferred"):
+                out["deferred"] = "THR_" + out["thr"]["deferred"]     # seans yeniden denenir (kayıtlar idempotent)
+    except Exception as e:                              # sıçrama hesabı ana kuralın kaydını bozmasın
+        logger.exception("Auto-scan THR account failed")
+        out["thr"] = dict(error=f"{e.__class__.__name__}: {e}"[:300])
     out["finished_at"] = datetime.now(timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z")
     grw_scan_log.record(out)
     return out
@@ -284,6 +292,84 @@ def _wide_outcomes(out: dict) -> None:
         except Exception as e:
             logger.warning("Auto-scan wide: growth check failed for %s: %s", w.get("ticker"), e)
             w["outcome"] = "UNKNOWN"
+
+
+def _auto_track_thr(tracker, us, out: dict) -> dict:
+    """Ek AG — sıçrama hesabı: ayrı sanal hesap ('THR'), ana kural hesabına dokunmaz.
+
+    ``out["wide"]`` içindeki THR isabetleri (büyüme notu ``_wide_outcomes``'ta yazıldı) → büyüme tamam VE SPY rejimi
+    BULL ise 12 aylık getiri sırasıyla alım. Boyut, stop, çıkış ve fren ana kuralla aynı; hesap = başlangıç +
+    kapanmış THR işlemlerinin net sonucu. Her isabetin ``outcome`` alanı akıbetiyle güncellenir (ADDED / NOT_BULL /
+    TICKER_BUSY / NO_CASH / NO_STOP_DISTANCE / ENTRY_WINDOW / NOT_CREATED; büyüme tutmayanlar olduğu gibi kalır).
+    SEC'e ulaşılamadıysa (UNKNOWN) ya da SPY barı yoksa ``deferred``.
+    """
+    from datetime import date as _date
+    from swing_trader.paper_trading.costs import account_equity, commission_usd, round_trip_cost_pct
+    from swing_trader.paper_trading.risk_rules import loss_streak_active
+    from swing_trader.paper_trading.storage import strategy_of
+    from swing_trader.shadow import sources as src
+    from swing_trader.shadow.rules import PARAMS_THR as p
+    from swing_trader.shadow.runner import _regime_on
+
+    hits = [w for w in out.get("wide") or [] if w.get("kind") == "THR"]
+    res = dict(hits=len(hits), added=[])
+    if not hits:
+        return res
+    if any(w.get("outcome") == "UNKNOWN" for w in hits):
+        return dict(res, deferred="SEC_UNAVAILABLE")
+    ready = [w for w in hits if w.get("outcome") == "GROWTH_OK"]
+    if not ready:
+        return res
+    asof = _date.fromisoformat(out["asof"])
+    regime = out.get("regime")
+    if not regime:
+        reg = _regime_on(src.fetch_bars({"SPY", "^VIX"}, asof - timedelta(days=400), asof), "SPY", asof)
+        if reg is None:
+            return dict(res, deferred="SPY_BAR_MISSING")
+        regime = str(reg.get("regime", "UNKNOWN")).upper()
+    res["regime"] = regime
+    if regime != p["buy_regime"]:
+        for w in ready:
+            w["outcome"] = "NOT_BULL"
+        return res
+    start = float(us.portfolio_value)
+    try:
+        closed = [t for t in (tracker.storage.get_closed_trades(limit=100_000, user_id=None) or [])
+                  if t.get("user_id") is None and strategy_of(t) == "THR"]
+        account = account_equity(start, closed, round_trip_cost_pct(), commission_usd())
+        cold = loss_streak_active(closed, streak=int(p["cold_streak"]), cost=float(p["cost_pct"]))
+    except Exception:
+        logger.exception("Auto-scan THR: closed trades unavailable — start equity, half risk assumed")
+        account, cold = start, True
+    risk = float(p["risk_cold"] if cold else p["risk"])
+    res.update(equity=account, risk_pct=round(100 * risk, 2))
+    held = tracker.storage.active_notional_for_owner(None, strategy="THR")
+    for w in ready:                                     # ``wide`` zaten 12 aylık getiriye göre sıralı
+        ticker, price, low = w["ticker"], float(w["close"]), float(w.get("low") or 0)
+        if tracker.storage.check_duplicate(ticker, user_id=None, strategy="THR"):
+            w["outcome"] = "TICKER_BUSY"
+            continue
+        stop_dist = (price - max(low, (1 - p["max_stop"]) * price)) / price if price > 0 and low > 0 else 0.0
+        if stop_dist <= 0:
+            w["outcome"] = "NO_STOP_DISTANCE"
+            continue
+        size = int(min(p["max_frac"] * account, risk * account / stop_dist) / price)
+        need = size * price
+        if size < 1 or held + need > account:
+            w["outcome"] = "NO_CASH"
+            continue
+        tid = tracker.add_trade_from_signal(dict(
+            ticker=ticker, entry_price=price, date=asof.isoformat(), position_size=size, signal_low=low,
+            strategy="THR", regime=regime), None)
+        if tid > 0:
+            res["added"].append(ticker)
+            w["outcome"] = "ADDED"
+            held += need
+        else:
+            w["outcome"] = {-1: "TICKER_BUSY", -3: "ENTRY_WINDOW"}.get(tid, "NOT_CREATED")
+    logger.info("Auto-scan THR (%s, risk %.2f%%): added %s, held $%.0f of $%.0f", regime, 100 * risk, res["added"],
+                held, account)
+    return res
 
 
 def _auto_track_grw(tracker, us) -> dict:
@@ -316,7 +402,7 @@ def _auto_track_grw(tracker, us) -> dict:
     out["hits"] = len(hits)
     # Ek AF: ana kural dışı isabetler (yalnız ekran; alım yok) — büyüme notu ``_wide_outcomes``'ta eklenir
     out["wide"] = [dict(ticker=w["ticker"], kind=w["kind"], close=round(float(w["close"]), 2),
-                        ret_12m=round(float(w.get("key") or 0), 4), cap=float(w["cap"]))
+                        low=round(float(w["low"]), 4), ret_12m=round(float(w.get("key") or 0), 4), cap=float(w["cap"]))
                    for w in sorted(res.get("wide") or [], key=lambda h: -float(h.get("key") or 0))]
     fate = {h["ticker"]: "DEFERRED" for h in hits}
 

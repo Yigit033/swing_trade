@@ -6,7 +6,7 @@
  * Kapanana kadar eski H6S pozisyonları ayrı bir kartta listelenir (kendi kuralıyla: 8. seans kapanışı).
  */
 import { useEffect, useState } from "react";
-import { getOrders, type OrdersData } from "@/lib/api";
+import { getOrders, type OrdersData, type OrdersPlan } from "@/lib/api";
 import { ClipboardList, RefreshCw } from "lucide-react";
 
 const usd = (v: number) => `$${v.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
@@ -28,6 +28,56 @@ function Section({ title, tone, empty, children }: { title: string; tone: string
                 {hasRows ? children : <div style={{ color: "var(--text-muted)", fontSize: 13 }}>{empty}</div>}
             </div>
         </div>
+    );
+}
+
+/** Bir hesabın (ana kural ya da sıçrama hesabı) AL / SAT / TUT bölümleri — iki hesapta emir kuralları aynı. */
+function Plan({ d, emptyBuy }: { d: OrdersPlan; emptyBuy: string }) {
+    const maxStop = d.max_stop_pct ?? 8;
+    const sma = d.sma ?? 50;
+    return (
+        <>
+            <Section title={`🟢 Açılışta AL (${d.buy.length})`} tone="var(--success)"
+            empty={emptyBuy}>
+            {d.buy.map(b => (
+                <div key={b.ticker} style={ROW}>
+                    <div><strong style={{ fontSize: "1.05rem" }}>{b.ticker}</strong>{b.overdue && <span style={{ color: "var(--danger)", fontSize: 12 }}> · giriş günü geçti</span>}</div>
+                    <div>{b.shares} adet · ~{usd(b.est_cost)}</div>
+                    <div style={{ color: "var(--danger)" }} title="Açılış kırılım gününün dibinde ya da altındaysa kural işlem yapmaz">
+                        Açılış {usd(b.signal_low ?? 0)} ya da altındaysa ALMA
+                    </div>
+                    <div title="Alış fiyatı kesinleşince: bu iki seviyeden yüksek olanı">
+                        Stop: {usd(b.signal_low ?? 0)} ile alışın %{maxStop} altından yüksek olanı{" "}
+                        <span style={{ color: "var(--text-muted)" }}>(~{usd(b.est_stop)})</span>
+                    </div>
+                    <div style={{ color: "var(--text-muted)" }}>Al {day(b.buy_day)} açılış</div>
+                </div>
+            ))}
+        </Section>
+
+        <Section title={`🔴 Bugün açılışta SAT (${d.sell.length})`} tone="var(--danger)"
+            empty="Bugün satılacak pozisyon yok.">
+            {d.sell.map(p => (
+                <div key={p.ticker} style={ROW}>
+                    <div><strong style={{ fontSize: "1.05rem" }}>{p.ticker}</strong></div>
+                    <div>{p.shares} adet · alış {usd(p.entry_price)}</div>
+                    <div>Açılışta piyasa emriyle sat; stop emrini iptal et</div>
+                    <div style={{ color: "var(--text-muted)" }}>Son kapanış {sma} günlük ortalamanın altında</div>
+                </div>
+            ))}
+        </Section>
+
+        <Section title={`⏸ TUT (${d.hold.length})`} tone="var(--accent)" empty="Açık pozisyon yok.">
+            {d.hold.map(p => (
+                <div key={p.ticker} style={ROW}>
+                    <div><strong>{p.ticker}</strong></div>
+                    <div>{p.shares} adet · alış {usd(p.entry_price)}</div>
+                    <div>Stop: <strong>{usd(p.stop)}</strong> (Midas&apos;ta açık kalsın)</div>
+                    <div style={{ color: "var(--text-muted)" }}>Satış: kapanış {sma} günlük ortalamanın altına inince</div>
+                </div>
+            ))}
+        </Section>
+        </>
     );
 }
 
@@ -91,46 +141,24 @@ export default function OrdersPage() {
                 </div>
             )}
 
-            <Section title={`🟢 Açılışta AL (${data.buy.length})`} tone="var(--success)"
-                empty="Bugün alınacak hisse yok (piyasa yükselişte değil ya da büyüyen şirkette kırılım yok — bu da bir karar).">
-                {data.buy.map(b => (
-                    <div key={b.ticker} style={ROW}>
-                        <div><strong style={{ fontSize: "1.05rem" }}>{b.ticker}</strong>{b.overdue && <span style={{ color: "var(--danger)", fontSize: 12 }}> · giriş günü geçti</span>}</div>
-                        <div>{b.shares} adet · ~{usd(b.est_cost)}</div>
-                        <div style={{ color: "var(--danger)" }} title="Açılış kırılım gününün dibinde ya da altındaysa kural işlem yapmaz">
-                            Açılış {usd(b.signal_low ?? 0)} ya da altındaysa ALMA
-                        </div>
-                        <div title="Alış fiyatı kesinleşince: bu iki seviyeden yüksek olanı">
-                            Stop: {usd(b.signal_low ?? 0)} ile alışın %{maxStop} altından yüksek olanı{" "}
-                            <span style={{ color: "var(--text-muted)" }}>(~{usd(b.est_stop)})</span>
-                        </div>
-                        <div style={{ color: "var(--text-muted)" }}>Al {day(b.buy_day)} açılış</div>
-                    </div>
-                ))}
-            </Section>
+            <Plan d={data} emptyBuy="Bugün alınacak hisse yok (piyasa yükselişte değil ya da büyüyen şirkette kırılım yok — bu da bir karar)." />
 
-            <Section title={`🔴 Bugün açılışta SAT (${data.sell.length})`} tone="var(--danger)"
-                empty="Bugün satılacak pozisyon yok.">
-                {data.sell.map(p => (
-                    <div key={p.ticker} style={ROW}>
-                        <div><strong style={{ fontSize: "1.05rem" }}>{p.ticker}</strong></div>
-                        <div>{p.shares} adet · alış {usd(p.entry_price)}</div>
-                        <div>Açılışta piyasa emriyle sat; stop emrini iptal et</div>
-                        <div style={{ color: "var(--text-muted)" }}>Son kapanış {sma} günlük ortalamanın altında</div>
+            {data.thr && (
+                <>
+                    <div className="card" style={{ borderLeft: "3px solid #3b82f6", fontSize: 13 }}>
+                        <strong>Sıçrama hesabı (THR) — ayrı sanal hesap</strong>
+                        <div style={{ color: "var(--text-muted)", marginTop: 4 }}>
+                            Satışı büyüyen bir şirket bir günde en az %10 yükselip normalin en az 3 katı hacimle 20 günün zirvesine
+                            çıkarsa (öncesinde sakinleşme aranmaz) ve piyasa yükselişteyse ertesi açılışta alınır. Stop ve satış kuralı
+                            ana kuralla aynı. Geçmiş testte tek başına +%12 (2016–2020) ve +%66 (2021–26) yaptı, endeksin altında kaldı;
+                            kârı birkaç büyük işlemden geldi (Lab v3 Ek AF, AG).
+                            Hesap {usd(data.thr.account)} · bağlı {usd(data.thr.held)} · boş {usd(data.thr.free)}.
+                            {data.thr.loss_streak_brake ? " Kayıp serisi freni aktif (risk yarıda)." : ""}
+                        </div>
                     </div>
-                ))}
-            </Section>
-
-            <Section title={`⏸ TUT (${data.hold.length})`} tone="var(--accent)" empty="Açık pozisyon yok.">
-                {data.hold.map(p => (
-                    <div key={p.ticker} style={ROW}>
-                        <div><strong>{p.ticker}</strong></div>
-                        <div>{p.shares} adet · alış {usd(p.entry_price)}</div>
-                        <div>Stop: <strong>{usd(p.stop)}</strong> (Midas&apos;ta açık kalsın)</div>
-                        <div style={{ color: "var(--text-muted)" }}>Satış: kapanış {sma} günlük ortalamanın altına inince</div>
-                    </div>
-                ))}
-            </Section>
+                    <Plan d={data.thr} emptyBuy="Bugün sıçrama hesabında alınacak hisse yok." />
+                </>
+            )}
 
             {old && (
                 <div className="card" style={{ borderLeft: "3px solid var(--text-muted)", fontSize: 13 }}>

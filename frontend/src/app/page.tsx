@@ -79,7 +79,14 @@ const OUTCOME: Record<string, { text: string; color: string }> = {
 
 const WIDE_KIND: Record<string, string> = { SML: "küçük şirket kırılımı", THR: "hacimli sıçrama" };
 const WIDE_OUTCOME: Record<string, { text: string; color: string }> = {
-  GROWTH_OK: { text: "büyüme tutuyor", color: "var(--green)" },
+  ADDED: { text: "sıçrama hesabına alındı", color: "var(--green)" },
+  NOT_BULL: { text: "büyüme tutuyor · piyasa şartı yok → alınmadı", color: "var(--yellow)" },
+  TICKER_BUSY: { text: "zaten elde", color: "var(--text-muted)" },
+  NO_CASH: { text: "nakit yetmedi", color: "var(--text-muted)" },
+  NO_STOP_DISTANCE: { text: "stop hesaplanamadı", color: "var(--text-muted)" },
+  ENTRY_WINDOW: { text: "giriş saati geçti", color: "var(--red)" },
+  NOT_CREATED: { text: "kayıt açılamadı", color: "var(--red)" },
+  GROWTH_OK: { text: "büyüme tutuyor (yalnız izleme)", color: "var(--green)" },
   GROWTH_FAIL: { text: "büyüme şartı yok", color: "var(--text-muted)" },
   NO_GROWTH_DATA: { text: "büyüme verisi yok", color: "var(--text-muted)" },
   UNKNOWN: { text: "büyüme bilgisi alınamadı", color: "var(--text-muted)" },
@@ -116,7 +123,7 @@ function GrwScanCard({ regime }: { regime: RegimeData }) {
         <div style={{ overflowX: "auto" }}>
           <table className="data-table" style={{ fontSize: "0.78rem", width: "100%" }}>
             <thead>
-              <tr><th>Seans</th><th>Taranan</th><th>Kırılım</th><th>Hisseler</th><th>Ana kural dışı (yalnız izleme)</th></tr>
+              <tr><th>Seans</th><th>Taranan</th><th>Kırılım</th><th>Hisseler</th><th>Ana kural dışı (sıçrama hesabı + izleme)</th></tr>
             </thead>
             <tbody>
               {scans.map((s: GrwScan) => (
@@ -160,8 +167,9 @@ function GrwScanCard({ regime }: { regime: RegimeData }) {
         Kural seçicidir: her gece ~100–400 büyük hisse taranır, sıkışmadan sonra hacimli kırılım veren genelde 0–3 tanedir.
         Geçmişte yükseliş aylarında ayda ortalama ~6–10 sinyal çıktı, nakit sınırıyla ~4–6&apos;sı alındı. Düşüş dönemlerinde haftalarca alım olmaması kuralın kendisidir, arıza değildir.
         {" "}<b>Ana kural dışı</b> sütunu, ana kuralın bakmadığı iki türü gösterir: 1 milyar $ altı şirketlerde aynı kırılım ve sıkışma olmadan
-        günde en az +%10 / 3 kat hacimle sıçrayan hisseler. Sanal hesap bunları almaz; geçmiş testte ana kurala eklenince iki dönemde de daha az
-        kazandırdılar. Sonuçları Gölge Sinyaller sayfasında ayrı ayrı izlenir.
+        günde en az +%10 / 3 kat hacimle sıçrayan hisseler. Ana kural hesabı bunları almaz. <b>Sıçrama</b> türü, satışı büyüyen şirketlerde ve
+        piyasa yükselişteyken <b>ayrı bir sanal hesapta (THR)</b> alınır; emirleri Midas Emirleri sayfasında, sonucu Performance sayfasında.
+        Küçük şirket kırılımı yalnız izlenir (Gölge Sinyaller). Geçmiş testte sıçrama hesabı tek başına artıdaydı (+%12 ve +%66) ama endeksin altında kaldı.
       </div>
     </div>
   );
@@ -433,7 +441,7 @@ export default function DashboardPage() {
                         ) : <span style={{ color: "var(--text-muted)" }}>—</span>}
                       </td>
                       <td style={{ color: "var(--red)" }}>${t.stop_loss?.toFixed(2)}</td>
-                      <td style={{ color: "var(--green)" }}>{(t.target ?? 0) > 0 ? `$${t.target!.toFixed(2)}` : (String(t.strategy || "").toUpperCase() === "GRW" ? <span style={{ color: "var(--text-muted)" }} title="GRW: hedef yok — kapanış 50 günlük ortalamanın altına inince ertesi açılışta satış">50g ort.</span> : <span style={{ color: "var(--text-muted)" }} title="H6S: hedef yok — 8. seans kapanışında çıkış">8 gün</span>)}</td>
+                      <td style={{ color: "var(--green)" }}>{(t.target ?? 0) > 0 ? `$${t.target!.toFixed(2)}` : (["GRW", "THR"].includes(String(t.strategy || "").toUpperCase()) ? <span style={{ color: "var(--text-muted)" }} title="GRW / THR: hedef yok — kapanış 50 günlük ortalamanın altına inince ertesi açılışta satış">50g ort.</span> : <span style={{ color: "var(--text-muted)" }} title="H6S: hedef yok — 8. seans kapanışında çıkış">8 gün</span>)}</td>
                       <td>
                         <span className={`badge ${(t.quality_score || 0) >= 80 ? "badge-green" : (t.quality_score || 0) >= 65 ? "badge-blue" : "badge-yellow"}`}>
                           {t.quality_score?.toFixed(0)}

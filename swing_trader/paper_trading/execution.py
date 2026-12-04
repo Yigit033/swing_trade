@@ -65,7 +65,8 @@ def evaluate(trade, history, fraction):
         return {}, (trade.get('status'), trade.get('exit_price') or 0,
                     trade.get('exit_date') or '', '', trade.get('trailing_stop') or trade['stop_loss'])
     # GRW (Lab v3 Ek W): sabit stop + kapanış 50 günlük ortalamanın altına inince ertesi açılışta satış.
-    trend_hold = str(trade.get('strategy') or '').upper() == 'GRW'
+    from .storage import is_trend_hold
+    trend_hold = is_trend_hold(trade)                     # GRW ve THR aynı çıkış kuralı
     try:
         entry_dt = timestamp(trade['entry_date'])
         if entry_dt.time().replace(tzinfo=None) != time(9, 30):

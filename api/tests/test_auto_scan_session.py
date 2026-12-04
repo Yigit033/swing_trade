@@ -314,24 +314,66 @@ def test_grw_scan_log_records_each_breakout_fate_in_bull(monkeypatch):
                                                                               LOW="ADDED")
 
 
-def test_grw_scan_log_lists_hits_outside_the_main_rule_with_a_growth_note_and_never_buys_them(monkeypatch):
-    """Ek AF: küçük şirket kırılımı (SML) ve hacimli sıçrama (THR) ekrana gelir, sanal hesap almaz; SEC hatası kaydı bozmaz."""
+WIDE = [dict(ticker="SMA", kind="SML", cap=6e8, close=20.0, low=19.5, dv20=8e6, key=0.4),
+        dict(ticker="JMP", kind="THR", cap=4e9, close=30.0, low=28.5, dv20=5e7, key=1.2),       # dip %5 aşağıda
+        dict(ticker="FLT", kind="THR", cap=5e8, close=15.0, low=13.0, dv20=6e6, key=0.1)]       # dip %13 → stop %8
+
+
+def _wide_env(monkeypatch, wide=WIDE, hits=(), **kw):
     from swing_trader.shadow import sources as shadow_src
-    wide = [dict(ticker="SMA", kind="SML", cap=6e8, close=20.0, low=19.5, dv20=8e6, key=0.4),
-            dict(ticker="JMP", kind="THR", cap=4e9, close=31.239, low=28.0, dv20=5e7, key=1.2),
-            dict(ticker="ERR", kind="THR", cap=5e8, close=15.0, low=14.0, dv20=6e6, key=0.1)]
-    tracker, _ = _grw_env(monkeypatch, GRW_HITS[:1], regime="BEAR",
-                          growth={"SMA": dict(known=True, ok=False), "ERR": ConnectionError("sec down")})
-    monkeypatch.setattr(shadow_src, "grw_hits", lambda asof: dict(hits=GRW_HITS[:1], wide=wide, stats=dict(candidates=1)))
+    tracker, asked = _grw_env(monkeypatch, list(hits), **kw)
+    monkeypatch.setattr(shadow_src, "grw_hits",
+                        lambda asof: dict(hits=list(hits), wide=[dict(w) for w in wide], stats=dict(candidates=len(hits))))
+    return tracker, asked
+
+
+def _thr_calls(tracker):
+    return [c.args[0] for c in tracker.add_trade_from_signal.call_args_list if c.args[0].get("strategy") == "THR"]
+
+
+def test_thrust_account_buys_growing_thrusts_in_a_bull_market_in_its_own_account(monkeypatch):
+    """Ek AG: sıçrama (THR) ayrı sanal hesapta alınır; küçük şirket kırılımı (SML) yalnız ekranda; ana kural hesabı ayrı."""
+    tracker, _ = _wide_env(monkeypatch, hits=GRW_HITS[:1], growth={"FLT": dict(known=True, ok=False)})
     auto_scan._run_auto_scan_once()
     (run,) = _log()
     assert [(w["ticker"], w["kind"], w["outcome"]) for w in run["wide"]] == [
-        ("JMP", "THR", "GROWTH_OK"), ("SMA", "SML", "GROWTH_FAIL"), ("ERR", "THR", "UNKNOWN")]      # 12 aylık getiri sırası
-    assert run["wide"][0] == dict(ticker="JMP", kind="THR", close=31.24, ret_12m=1.2, cap=4e9, outcome="GROWTH_OK")
-    assert run["hits"] == 1 and run["tickers"][0]["outcome"] == "NOT_BULL" and not run.get("deferred")
-    assert not tracker.add_trade_from_signal.called
+        ("JMP", "THR", "ADDED"), ("SMA", "SML", "GROWTH_OK"), ("FLT", "THR", "GROWTH_FAIL")]      # 12 aylık getiri sırası
+    (sig,) = _thr_calls(tracker)
+    # %1 risk ÷ %5 stop uzaklığı = hesabın %20'si → 2000 $ / 30 $ = 66 adet
+    assert (sig["ticker"], sig["position_size"], sig["signal_low"], sig["regime"]) == ("JMP", 66, 28.5, "BULL")
+    assert [s["ticker"] for s in _grw_calls(tracker)] == ["LOW"]                                   # ana kural kendi işini yaptı
+    assert run["thr"]["added"] == ["JMP"] and run["thr"]["risk_pct"] == 1.0 and not run.get("deferred")
     from api.routers import regime
     assert regime._grw_scans()[0]["wide"] == run["wide"]
+
+
+def test_thrust_account_waits_for_the_market_and_uses_its_own_cash_and_brake(monkeypatch):
+    tracker, _ = _wide_env(monkeypatch, regime="CAUTION")
+    auto_scan._run_auto_scan_once()
+    assert {w["ticker"]: w["outcome"] for w in _log()[0]["wide"]} == dict(JMP="NOT_BULL", SMA="GROWTH_OK", FLT="NOT_BULL")
+    assert not tracker.add_trade_from_signal.called
+    auto_scan._last_run_session = None
+    losers = [dict(user_id=None, strategy="THR", status="STOPPED", exit_date=f"2026-11-1{i}", realized_pnl_pct=-3.0,
+                   realized_pnl=-60.0, entry_price=20.0, position_size=100) for i in range(2)]
+    tracker, _ = _wide_env(monkeypatch, closed=losers)
+    tracker.storage.active_notional_for_owner.side_effect = lambda owner, strategy=None: 9000.0 if strategy == "THR" else 0.0
+    auto_scan._run_auto_scan_once()
+    run = _log()[0]
+    assert run["thr"]["risk_pct"] == 0.5 and run["thr"]["equity"] < 10000                         # 2 zarar → yarım risk
+    assert {w["ticker"]: w["outcome"] for w in run["wide"] if w["kind"] == "THR"} == dict(JMP="NO_CASH", FLT="ADDED")
+    (sig,) = _thr_calls(tracker)                                                                   # %0,5 ÷ %8 = %6,25 → ~41 adet
+    assert sig["ticker"] == "FLT" and 38 <= sig["position_size"] <= 41
+
+
+def test_thrust_account_defers_the_session_when_sec_is_unreachable(monkeypatch):
+    """SEC'e ulaşılamazsa sıçrama 'büyüme yok' diye elenmez: seans ertelenir ve yeniden denenir; ana kural kaydı bozulmaz."""
+    from api import grw_scan_log
+    tracker, _ = _wide_env(monkeypatch, hits=GRW_HITS[:1], regime="BEAR", growth={"JMP": ConnectionError("sec down")})
+    auto_scan._run_auto_scan_once()
+    (run,) = _log()
+    assert run["deferred"] == "THR_SEC_UNAVAILABLE" and grw_scan_log.needs_retry(run["asof"])
+    assert {w["ticker"]: w["outcome"] for w in run["wide"]}["JMP"] == "UNKNOWN"
+    assert run["hits"] == 1 and run["tickers"][0]["outcome"] == "NOT_BULL" and not tracker.add_trade_from_signal.called
 
 
 def test_grw_crash_is_logged_and_legacy_control_still_runs(monkeypatch):

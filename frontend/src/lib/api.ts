@@ -278,7 +278,7 @@ export const confirmTrade = (id: number) =>
 
 // Performance
 // strategy: "GRW" (ana strateji) | "LEGACY" (eski kurallar, kontrol grubu) | "H6S" (eski ana kural) | "ALL"
-export type StrategyView = "GRW" | "H6S" | "LEGACY" | "ALL";
+export type StrategyView = "GRW" | "THR" | "H6S" | "LEGACY" | "ALL";
 export const getPerformance = (strategy: StrategyView = "ALL") =>
     api.get("/api/performance", { params: strategy === "ALL" ? {} : { strategy } }).then((r) => r.data);
 
@@ -402,8 +402,9 @@ export interface GrwScan {
     deferred?: string | null;
     error?: string | null;
     tickers?: { ticker: string; close: number; ret_12m: number; outcome: string }[];
-    /** Ek AF — ana kural DIŞI isabetler (alım yok; gölgede izlenir): SML küçük şirket kırılımı, THR hacimli sıçrama. */
-    wide?: { ticker: string; kind: "SML" | "THR"; close: number; ret_12m: number; cap?: number; outcome?: string }[];
+    /** Ek AF / AG — ana kural DIŞI isabetler: SML küçük şirket kırılımı (yalnız izleme), THR hacimli sıçrama
+     *  (ayrı sanal hesap "THR" alır; outcome = ADDED / NOT_BULL / GROWTH_FAIL / …). */
+    wide?: { ticker: string; kind: "SML" | "THR"; close: number; low?: number; ret_12m: number; cap?: number; outcome?: string }[];
 }
 
 export const getCurrentRegime = (): Promise<RegimeData> =>
@@ -849,7 +850,7 @@ export type OrdersPlan = { strategy?: string; session: string; account: number; 
     /** GRW */ max_stop_pct?: number; risk_pct?: number; sma?: number;
     /** H6S */ hold_sessions?: number; stop_atr?: number;
     buy: OrderBuy[]; sell: OrderPos[]; hold: OrderPos[] };
-export type OrdersData = OrdersPlan & { legacy_h6s?: OrdersPlan | null };
+export type OrdersData = OrdersPlan & { legacy_h6s?: OrdersPlan | null; /** Ek AG: sıçrama hesabı (ayrı sanal hesap) */ thr?: OrdersPlan | null };
 export const getOrders = () => api.get<OrdersData>("/api/orders").then((r) => r.data);
 
 /** Ana kural canlıda geçmiş testteki gibi mi davranıyor (api/rule_check.py; yalnız strategy=GRW). */

@@ -515,3 +515,33 @@ def test_grw_live_exit_matches_shadow_rule_on_random_paths():
             assert xd.startswith(plan["exit_day"].isoformat()) and xp == pytest.approx(plan["exit_price"], abs=0.011)
             assert xd.endswith("13:30:00Z") == plan["at_open"]            # açılışta mı çıkıldı
     assert {"STOPPED", "TRAILED"} <= seen
+
+
+# ── THR "hacimli sıçrama" ayrı sanal hesabı (2026-12-04, Lab v3 Ek AF / AG): motor GRW ile aynı ──
+
+def test_thr_account_runs_on_the_same_engine_as_grw_but_as_a_separate_account(tmp_path):
+    from swing_trader.paper_trading.storage import TREND_HOLD, is_trend_hold
+    assert TREND_HOLD == ("GRW", "THR") and is_trend_hold("thr") and is_trend_hold(dict(strategy="GRW"))
+    assert not is_trend_hold("H6S") and not is_trend_hold(dict(strategy=None)) and not is_trend_hold(None)
+    after = [(100, 103, 99, 102), (102, 105, 101, 104), (104, 104, 95, 96), (97, 99, 96, 98), (98, 99, 97, 98)]
+    days, tape, entry = _grw_tape(after)
+    grw = evaluate(_grw_trade(entry), tape, .33)[1]
+    thr = evaluate(dict(_grw_trade(entry), strategy='THR'), tape, .33)[1]
+    assert thr == grw and thr[:2] == ('TRAILED', 97.)                                     # aynı çıkış: ertesi açılış
+    store = PaperTradeStorage(str(tmp_path / 'thr.db'))
+    tracker = PaperTradeTracker(store)
+    sig = dict(ticker='JMP', entry_price=50., date='2026-10-01', position_size=20, signal_low=48., regime='BULL')
+    with patch('swing_trader.utils.market_calendar.entry_window_open', return_value=True):
+        a = tracker.add_trade_from_signal(dict(sig, strategy='THR'))
+        b = tracker.add_trade_from_signal(dict(sig, strategy='GRW'))                      # aynı hisse, ayrı hesap
+        assert a > 0 and b > 0 and tracker.add_trade_from_signal(dict(sig, strategy='THR')) == -1
+    row = store.get_trade_by_id(a)
+    assert (row['status'], row['strategy'], row['target'], row['initial_stop']) == ('PENDING', 'THR', 0., 48.)
+    assert row['notes'].startswith('THR PENDING')
+    tape = bars([('2026-10-01', 50, 51, 48, 50), ('2026-10-02', 53, 54, 52, 53)])
+    with patch.object(tracker, 'fetch_price_history', return_value=tape) as fetch:
+        tracker.confirm_pending_trades()
+    assert all(c.kwargs['auto_adjust'] is False for c in fetch.call_args_list)
+    row = store.get_trade_by_id(a)
+    assert (row['status'], row['entry_price'], row['stop_loss']) == ('OPEN', 53., 48.76)  # max(48, 53 × 0.92)
+    assert store.active_notional_for_owner(None, strategy='THR') == store.active_notional_for_owner(None, strategy='GRW')
