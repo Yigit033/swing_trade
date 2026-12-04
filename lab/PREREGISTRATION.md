@@ -1531,3 +1531,25 @@ THR kaydı (Ek AF kilidi, T0) kıyas olarak sürer. Eşik oynatması (%10, 3×) 
 
 **Bilinen sınırlar.** Dört sürümden seçim, aynı veride ~28–31. deneme: seçilen sürümün geçmiş getirisi iyimserdir; kanıt
 canlı hesabın kendi sonucudur. Büyüme şartsız sürümlerde SEC verisi olmayan (yabancı, gelirsiz) şirketler de girer.
+
+# Ek AG sonucu (2026-12-04, SONUÇ GÖRÜLDÜKTEN SONRA yazıldı)
+
+Koşu: `lab/thr_ag.py run` (`output/lab_liq/ag_result.json`, `ag_run.log`); ön kayıt SHA256 `d188702a3a43d65b8e3e6620294fe4cfb5064fc899005adfe1575e59fd584774`
+(commit 86d1e90, koşudan önce). T0, Ek AF'deki "yalnız THR" sonucunu birebir yeniden üretti (assert).
+
+| Sürüm | A 2016–2020 | B 2021–2026 |
+|---|---|---|
+| T0 büyüme + BULL | +11.7% (düşüş -17.0, 96 işlem, kazanma %29.2, en iyi 5 hariç -21.4%) | +65.9% (düşüş -17.3, 252 işlem, kazanma %22.6, en iyi 5 hariç -19.6%) |
+| T1 büyüme yok | +6.2% (düşüş -39.4, 270 işlem, kazanma %26.3, en iyi 5 hariç -25.6%) | -58.8% (düşüş -69.2, 495 işlem, kazanma %18.2, en iyi 5 hariç -69.1%) |
+| T2 piyasa şartı yok | +3.2% (düşüş -26.5, 139 işlem, kazanma %28.1, en iyi 5 hariç -30.9%) | +58.1% (düşüş -30.8, 331 işlem, kazanma %23.9, en iyi 5 hariç -23.7%) |
+| T3 ikisi de yok | +14.0% (düşüş -42.3, 352 işlem, kazanma %30.1, en iyi 5 hariç -24.0%) | -63.1% (düşüş -72.4, 671 işlem, kazanma %20.1, en iyi 5 hariç -88.3%) |
+| SPY al-tut | +102.0% | +99.2% |
+
+İki dönemde de T0'dan çok kazandıran sürüm **yok** → **seçilen: T0** (büyüme şartı + BULL). Okuma (betimleyici):
+- **Büyüme şartı kaldırılınca B'de hesap çöküyor** (T1 −58.8%, T3 −63.1%, düşüş −69 / −72): büyümeyen şirketlerdeki
+  sıçramalar 2021–26'da sistematik olarak geri verdi. A'da da T1 T0'ın altında.
+- Piyasa şartı kaldırılınca (T2) iki dönemde de daha az para ve daha derin düşüş.
+- T0'ın kendisi de birkaç işleme dayanıyor: en iyi 5 işlem çıkınca −21.4% / −19.6%.
+
+**Sonuç (önceden sabit kural uygulandı).** Sıçrama hesabı T0 ile ayrı sanal hesapta ("THR") canlıya alınır. Ana kural
+hesabı değişmez. Eşik oynatması yapılmaz.
