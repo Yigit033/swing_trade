@@ -1505,3 +1505,29 @@ Koşu: `lab/wide_af.py run` (`output/lab_liq/af_result.json`, `af_run.log`); ön
 
 **Sonuç (önceden sabit kural uygulandı).** Canlı ana kural değişmez. SML ve THR kullanıcı kararıyla gölgeye girer
 (ayrı kayıt, "ana kural dışı" etiketi, geçmiş hüküm: KALDI). PBK gölgeye alınmaz. Eşik oynatması denenmez.
+
+# Ek AG — THR ayrı sanal hesapta canlıya: büyüme ve piyasa şartı gerekli mi? (iki dönem, dört sürüm)
+
+**Yazıldığı an:** 2026-12-04, Ek AF sonucundan SONRA, bu dört sürümden yalnız T0'ın sonucu görülmüşken (A +11.7 / B +65.9).
+Kullanıcı kararı: "sıçrama türünü ayrı bir sanal hesapta canlıya alalım"; büyüme şartının neden arandığını sordu ve
+"para kaybetmekten korkmadan hareket edelim" dedi. Görülenler: Ek V (büyüme şartı seçimi artıya çeviren tek parçaydı —
+VCE kırılımlarında), Ek AA (GRW piyasa şartsız: iki dönemde daha çok para, düşüş −29).
+
+**Sürümler (her biri TEK BAŞINA 10.000 $ hesap; tetik, havuz G ∪ S, giriş, stop, çıkış, boyut, maliyet Ek AF THR ile aynı).**
+- **T0:** büyüme şartı + SPY rejimi BULL (Ek AF'deki THR; koşucu kayıtlı sonucu birebir yeniden üretmeli).
+- **T1:** büyüme şartı YOK, BULL var.
+- **T2:** büyüme şartı var, piyasa şartı YOK.
+- **T3:** ikisi de yok.
+
+**Seçim kuralı (önceden sabit; tek ölçüt para — kullanıcı kararı, risk ölçütü yok).** Canlı sıçrama hesabı T0 ile açılır;
+ancak bir sürüm **iki dönemde de** T0'dan çok para kazandırıyorsa o sürümle açılır. Birden çok sürüm bunu sağlıyorsa
+kötü dönemi en iyi olan (iki dönem getirisinin küçüğü en büyük olan) seçilir. En büyük düşüş, işlem sayısı ve kazanma
+oranı raporlanır ama seçimi değiştirmez.
+
+**Önceden sabit sonuç.** Seçilen sürüm ayrı bir sanal hesapta ("THR", başlangıç ana hesapla aynı tutar) canlıya alınır:
+aynı gece taraması, ertesi açılışta alım, stop = max(sinyal günü dibi, giriş − %8), kapanış 50 günlük ortalamanın altına
+inince ertesi açılışta satış, %1 risk (2 zarardan sonra %0,5), en çok %25. Ana kural hesabı (GRW) değişmez. Gölgedeki
+THR kaydı (Ek AF kilidi, T0) kıyas olarak sürer. Eşik oynatması (%10, 3×) yapılmaz.
+
+**Bilinen sınırlar.** Dört sürümden seçim, aynı veride ~28–31. deneme: seçilen sürümün geçmiş getirisi iyimserdir; kanıt
+canlı hesabın kendi sonucudur. Büyüme şartsız sürümlerde SEC verisi olmayan (yabancı, gelirsiz) şirketler de girer.
