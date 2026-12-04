@@ -1477,3 +1477,31 @@ GRW ile tek hesapta birleşimi; SPY al-tut.
 şirketlerde XBRL büyüme verisi eksikse hisse elenir. THR'de bilanço günü dosyası çoğu kez sinyal gününden sonra
 gelir → büyüme şartı bir önceki çeyreğe bakar. PBK'nın eşikleri yayımlanmış "50 günlük ortalamaya geri çekilme"
 tarifinin tek bir yorumudur.
+
+# Ek AF sonucu (2026-12-04, SONUÇ GÖRÜLDÜKTEN SONRA yazıldı)
+
+Koşu: `lab/wide_af.py run` (`output/lab_liq/af_result.json`, `af_run.log`); ön kayıt SHA256 `d12236978dbadc78443c5761748651e22afa9a5a1483f7db2bdb2dc2f8aaca06`
+(commit 8640a95, koşudan önce). Koşucunun portföy hesabı yalnız GRW sinyalleriyle GRW'yi birebir yeniden üretti (assert).
+
+| | A 2016–2020 | B 2021–2026 | Hüküm |
+|---|---|---|---|
+| GRW | +36.4% (düşüş -21.4, 138 işlem) | +64.0% (düşüş -22.8, 267 işlem) | — |
+| GRW + SML (tek hesap) | +27.3% (düşüş -24.4, 156 işlem) | +25.3% (düşüş -31.7, 300 işlem) | **KALDI** |
+| GRW + THR (tek hesap) | +56.2% (düşüş -22.1, 174 işlem) | -22.6% (düşüş -31.0, 369 işlem) | **KALDI** |
+| GRW + PBK (tek hesap) | +46.2% (düşüş -26.7, 264 işlem) | +13.7% (düşüş -47.6, 466 işlem) | **KALDI** |
+| yalnız SML (betimleyici) | -6.0% (düşüş -11.8, 31 işlem, kazanma %19.4) | -7.5% (düşüş -15.3, 44 işlem, kazanma %11.4) | — |
+| yalnız THR (betimleyici) | +11.7% (düşüş -17.0, 96 işlem, kazanma %29.2) | +65.9% (düşüş -17.3, 252 işlem, kazanma %22.6) | — |
+| yalnız PBK (betimleyici) | -16.0% (düşüş -27.8, 269 işlem, kazanma %21.2) | +22.8% (düşüş -29.4, 382 işlem, kazanma %21.7) | — |
+| dördü tek hesapta (betimleyici) | +75.3% (düşüş -26.8, 256 işlem) | +81.5% (düşüş -33.9, 437 işlem) | — |
+| SPY al-tut | +102.0% | +99.2% | — |
+
+Üçü de (para) ✘ → **KALDI**. Okuma (betimleyici, hükmü değiştirmez):
+- **THR tek başına iki dönemde de artıda** (B'de GRW kadar para, daha küçük düşüş) ama iki dönemde de SPY'ın altında; GRW
+  ile tek hesapta birleşince B'de −22.6%: aynı nakit ve aynı kayıp freni için yarışıyorlar, sonuç işlem sırasına bağlı.
+- **SML tek başına iki dönemde de ekside**, işlem sayısı çok az (31 / 44): havuz S dar.
+- **PBK** çok işlem üretiyor (269 / 382), kazanma %21; A'da ekside, birleşimde düşüşü −47.6'ya taşıyor.
+- Dördü tek hesapta +75 / +82 görünüyor ama düşüş −27 / −34 ve SPY'ın altında; ön kayıtta ölçüt değildi, sonradan
+  seçilmiş bir birleşim kanıt sayılmaz.
+
+**Sonuç (önceden sabit kural uygulandı).** Canlı ana kural değişmez. SML ve THR kullanıcı kararıyla gölgeye girer
+(ayrı kayıt, "ana kural dışı" etiketi, geçmiş hüküm: KALDI). PBK gölgeye alınmaz. Eşik oynatması denenmez.
