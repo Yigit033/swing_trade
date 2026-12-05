@@ -61,6 +61,7 @@ const PAGES: [string, [string, string, string][]][] = [
     ]],
     ["İzleme ve araçlar", [
         ["/shadow", "Gölge Sinyaller", "İşlem açmadan kâğıt üstünde izlenen 10 kural. Her kuralın ne aradığı, hangi hisseyi ne zaman bulduğu, ne zaman alıp sattığı burada."],
+        ["/lookup", "Hisse Sorgula", "Duyduğunuz bir hisseyi yazın: gölgedeki 10 kural ve eski kurallar o hisse için AL diyor mu, hangi şart tutmuyor. Kayıt yazmaz."],
         ["/charts", "Grafikler", "Tek bir hissenin grafiği."],
         ["/chat", "Yapay Zekâ", "Yapay zekâ ile haftalık performans özeti ve sinyal testi. Karar vermez."],
         ["/settings", "Ayarlar", "Otomatik tarama açık/kapalı ve eski kuralların ayarları. Ana kuralın ve sıçrama hesabının ayarı yoktur; kuralları sabittir."],
@@ -68,7 +69,6 @@ const PAGES: [string, [string, string, string][]][] = [
     ["Eski kurallar (kontrol grubu)", [
         ["/scanner", "Tarayıcı", "Eski kurallarla elle tarama (kalite puanı)."],
         ["/scanner/history", "Tarama Geçmişi", "Eski kuralların geçmiş taramaları."],
-        ["/lookup", "Hisse Sorgula", "Tek bir hisseyi eski kuralların puanıyla incele."],
         ["/edge", "Sinyal Karnesi", "Eski kuralların sinyalleri sonradan ne yaptı."],
         ["/backtest", "Geçmiş Test", "Eski kuralların geçmiş testi. Ana kuralın testi burada değil; laboratuvar dosyalarında."],
     ]],

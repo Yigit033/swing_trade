@@ -259,5 +259,48 @@ def lookup_tickers(body: LookupRequest):
             logger.warning(f"Lookup failed for {ticker}: {e}", exc_info=True)
             results.append({"ticker": ticker, "status": "error", "message": str(e)})
 
+    _attach_rule_verdicts(results)
     signals = [r for r in results if r.get("swing_ready")]
     return {"results": results, "count": len(signals)}
+
+
+def _old_filters(r: dict):
+    """Eski kural analizinin sert filtre sonucu → {ok, failed}; analiz yapılamadıysa None."""
+    if "filter_passed" not in r:
+        return None
+    filters = (r.get("filter_details") or {}).get("filters") or {}
+    failed = next((k for k, v in filters.items() if isinstance(v, dict) and not v.get("passed")), None)
+    return dict(ok=bool(r["filter_passed"]), failed=failed)
+
+
+def _attach_rule_verdicts(results: list) -> None:
+    """Her hisseye ``rules`` ekler: gölgedeki 10 kural bu hisse için ne diyor (``api.rule_lookup``).
+
+    Yalnız okur (deftere yazmaz). Eski kural analizi çökse bile çalışır; kendi hatası ``rules.error`` olur ve
+    eski analizi bozmaz."""
+    from api import rule_lookup
+    from swing_trader.utils.market_calendar import last_completed_session
+
+    try:
+        from swing_trader.shadow import sources as src
+        from swing_trader.shadow.ledger import ShadowLedger
+
+        asof = last_completed_session()
+        ctx = rule_lookup.market_context(asof, src)
+        try:
+            rows = ShadowLedger().trades()
+        except Exception:
+            logger.exception("Rule lookup: shadow ledger unavailable")
+            rows = []
+    except Exception as e:
+        logger.exception("Rule lookup setup failed")
+        for r in results:
+            r["rules"] = {"error": f"Kural sorgusu başlatılamadı: {e}"}
+        return
+    for r in results:
+        t = str(r.get("ticker") or "").upper()
+        try:
+            r["rules"] = sanitize_for_json(rule_lookup.lookup(t, asof, ctx, src, _old_filters(r), rows))
+        except Exception as e:
+            logger.warning("Rule lookup failed for %s: %s", t, e, exc_info=True)
+            r["rules"] = {"ticker": t, "error": f"Kural sorgusu tamamlanamadı: {e}"}

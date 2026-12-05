@@ -1,6 +1,8 @@
 "use client";
 import { useState } from "react";
 import { lookupTickers, trackSignal } from "@/lib/api";
+import type { RuleLookup } from "@/lib/api";
+import { RuleVerdicts } from "@/components/RuleVerdicts";
 import { Zap, Plus, CheckCircle, XCircle, Circle, ChevronDown, ChevronUp } from "lucide-react";
 
 // ── Label maps (engine stage/filter adlarının Türkçe karşılıkları) ────────
@@ -38,6 +40,7 @@ const SWING_LABELS: Record<string, string> = {
 };
 
 type AnalysisResult = {
+    rules?: RuleLookup;
     ticker: string;
     status?: string;
     message?: string;        // error message
@@ -556,15 +559,16 @@ export default function LookupPage() {
         }
     };
 
-    const signals = results.filter(r => r.swing_ready);
-    const rejected = results.filter(r => !r.swing_ready && r.status !== "error");
-    const errors = results.filter(r => r.status === "error");
+    // AL diyen kuralı olan hisseler üstte; sonra eski kuralların sinyal verdikleri; sıra aksi halde yazıldığı gibi.
+    const buyCount = (r: AnalysisResult) => r.rules?.buys?.length ?? 0;
+    const withBuy = results.filter(r => buyCount(r) > 0);
+    const ordered = [...results].sort((a, b) => (buyCount(b) - buyCount(a)) || (Number(!!b.swing_ready) - Number(!!a.swing_ready)));
 
     return (
         <div>
-            <h1 className="page-title gradient-text">Manual Lookup</h1>
+            <h1 className="page-title gradient-text">Hisse Sorgula</h1>
             <p className="page-subtitle">
-                Hisseleri adım adım analiz et — tarayıcı motoruyla aynı detayda filtre ve sinyal analizi
+                Bir hisseyi yazın: gölgedeki 10 kural ve eski kurallar bu hisse için ne diyor, şart şart gösterilir
             </p>
 
             {/* Input */}
@@ -572,7 +576,7 @@ export default function LookupPage() {
                 <div style={{ display: "flex", gap: 12, flexWrap: "wrap", alignItems: "flex-end" }}>
                     <div style={{ flex: 2, minWidth: 220 }}>
                         <label style={{ fontSize: "0.78rem", color: "var(--text-muted)", fontWeight: 600, display: "block", marginBottom: 6 }}>
-                            TICKER(LAR) — virgül veya boşlukla ayır
+                            HİSSE KODLARI — virgül veya boşlukla ayırın (her hisse birkaç saniye sürer)
                         </label>
                         <input className="input" value={input} onChange={e => setInput(e.target.value)}
                             onKeyDown={e => e.key === "Enter" && handleLookup()}
@@ -587,21 +591,20 @@ export default function LookupPage() {
                     </div>
                     <button className="btn-primary" onClick={handleLookup} disabled={loading || !input.trim()}>
                         {loading ? <span className="spinner" style={{ width: 14, height: 14 }} /> : <Zap size={14} />}
-                        Analiz Et
+                        Kurallara sor
                     </button>
                 </div>
             </div>
 
             {msg && <div style={{ background: "rgba(59,130,246,0.08)", border: "1px solid rgba(59,130,246,0.25)", borderRadius: 10, padding: "10px 16px", marginBottom: 16, fontSize: "0.875rem", color: "var(--accent)" }}>{msg}</div>}
 
-            {/* Scan info + summary */}
+            {/* Özet */}
             {ran && !loading && results.length > 0 && (
                 <div style={{ display: "flex", gap: 10, marginBottom: 18, alignItems: "center", flexWrap: "wrap" }}>
-                    <span style={{ fontSize: "0.75rem", color: "var(--text-muted)" }}>📊 Son tarama: {scanTime} | {results.length} ticker</span>
+                    <span style={{ fontSize: "0.75rem", color: "var(--text-muted)" }}>Sorgu saati: {scanTime} · {results.length} hisse</span>
                     {[
-                        { label: "✅ Sinyal", count: signals.length, color: "var(--green)" },
-                        { label: "❌ Reddedildi", count: rejected.length, color: "var(--red)" },
-                        ...(errors.length > 0 ? [{ label: "⚠️ Hata", count: errors.length, color: "var(--yellow)" }] : []),
+                        { label: "En az bir kural AL diyor", count: withBuy.length, color: "var(--green)" },
+                        { label: "Hiçbir kural AL demiyor", count: results.length - withBuy.length, color: "var(--text-secondary)" },
                     ].map(({ label, count, color }) => (
                         <span key={label} style={{ padding: "3px 12px", borderRadius: 8, background: "rgba(255,255,255,0.04)", border: "1px solid var(--border)", fontSize: "0.78rem", color }}>
                             {label}: <strong>{count}</strong>
@@ -610,21 +613,30 @@ export default function LookupPage() {
                 </div>
             )}
 
-            {/* Results: signals first, then rejections */}
-            {signals.map(r => <ResultCard key={r.ticker} r={r} onAdd={handleAdd} adding={adding === r.ticker} />)}
-            {rejected.map(r => <ResultCard key={r.ticker} r={r} onAdd={handleAdd} adding={adding === r.ticker} />)}
-            {errors.map(r => (
-                <div key={r.ticker} style={{ background: "rgba(245,158,11,0.08)", border: "1px solid rgba(245,158,11,0.3)", borderRadius: 10, padding: "12px 16px", marginBottom: 8, fontSize: "0.82rem", color: "var(--yellow)" }}>
-                    ⚠️ <strong>{r.ticker}</strong>: {r.message}
+            {/* Her hisse: önce 10 kuralın kararı, altında eski kuralların ayrıntılı analizi */}
+            {ordered.map(r => (
+                <div key={r.ticker} style={{ marginBottom: 26 }}>
+                    {r.rules && <RuleVerdicts v={r.rules} />}
+                    <div style={{ fontSize: "0.75rem", fontWeight: 700, color: "var(--text-muted)", margin: "10px 2px 6px" }}>
+                        {r.ticker} · eski kuralların (kalite puanı, kontrol hesabı) ayrıntılı analizi
+                    </div>
+                    {r.status === "error" ? (
+                        <div style={{ background: "rgba(245,158,11,0.08)", border: "1px solid rgba(245,158,11,0.3)", borderRadius: 10, padding: "12px 16px", fontSize: "0.85rem", color: "var(--yellow)" }}>
+                            ⚠️ {r.message}
+                        </div>
+                    ) : (
+                        <ResultCard r={r} onAdd={handleAdd} adding={adding === r.ticker} />
+                    )}
                 </div>
             ))}
 
             {!ran && (
                 <div className="glass-card" style={{ padding: 60, textAlign: "center" }}>
                     <Zap size={52} style={{ color: "var(--accent)", opacity: 0.4, marginBottom: 16 }} />
-                    <div style={{ color: "var(--text-secondary)", fontWeight: 600, marginBottom: 8 }}>Anlık hisse analizi</div>
-                    <div style={{ color: "var(--text-muted)", fontSize: "0.875rem" }}>
-                        Herhangi bir US hissesi gir — hangi aşamada takıldığını, neden reddedildiğini tam olarak görürsün.
+                    <div style={{ color: "var(--text-secondary)", fontWeight: 600, marginBottom: 8 }}>Duyduğunuz bir hisseyi kurallara sorun</div>
+                    <div style={{ color: "var(--text-muted)", fontSize: "0.875rem", maxWidth: 560, margin: "0 auto", lineHeight: 1.6 }}>
+                        Herhangi bir ABD hissesinin kodunu yazın. Her kural için &quot;AL&quot; mı &quot;almaz&quot; mı, hangi şart tuttu hangisi tutmadı,
+                        alırsa stop ve satış kuralı ne olur görürsünüz. Sorgu kayıt yazmaz, işlem açmaz.
                     </div>
                 </div>
             )}

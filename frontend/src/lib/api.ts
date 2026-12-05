@@ -425,8 +425,29 @@ export const getRegimeHistory = (limit = 30) =>
     api.get(`/api/regime/history?limit=${limit}`).then((r) => r.data);
 
 // Lookup
+/** Hisse Sorgula: bir kuralın bu hisse için kararı (api/rule_lookup.py). */
+export type RuleVerdict = "BUY" | "NO" | "PAST" | "INFO" | "UNKNOWN";
+export interface RuleCheckStep { label: string; ok: boolean | null; detail: string }
+export interface RuleResult { code: string; verdict: RuleVerdict; steps: RuleCheckStep[]; note: string }
+export interface RuleLookup {
+    ticker: string;
+    asof: string;
+    error?: string;
+    bar_date?: string;
+    close?: number;
+    cap?: number | null;
+    ret_12m?: number | null;
+    spy?: string | null;
+    iwm?: string | null;
+    rules?: RuleResult[];
+    buys?: string[];
+    past_signals?: { breakout?: string | null; thrust?: string | null };
+    ledger?: { strategy: string; signal_date: string; status: string; reason?: string | null; entry_date?: string | null;
+               entry_price?: number | null; exit_date?: string | null; net_pct?: number | null }[];
+}
+
 export const lookupTickers = (tickers: string[], portfolio_value = 10000) =>
-    api.post("/api/lookup", { tickers, portfolio_value }).then((r) => r.data);
+    api.post("/api/lookup", { tickers, portfolio_value }, { timeout: 300000 }).then((r) => r.data);   // hisse başı birkaç saniye (SEC + fiyat)
 
 // GenAI
 export const chatWithAI = (message: string, history: unknown[] = [], verbosity: "brief" | "detailed" = "detailed") =>

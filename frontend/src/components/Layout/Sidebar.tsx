@@ -28,6 +28,7 @@ const navGroups = [
     ] },
     { title: "İzleme ve araçlar", items: [
         { href: "/shadow", label: "Gölge Sinyaller", icon: Ghost },
+        { href: "/lookup", label: "Hisse Sorgula", icon: Zap },
         { href: "/charts", label: "Grafikler", icon: LineChart },
         { href: "/chat", label: "Yapay Zekâ", icon: MessageSquare },
         { href: "/settings", label: "Ayarlar", icon: Settings },
@@ -35,7 +36,6 @@ const navGroups = [
     { title: "Eski kurallar (kontrol grubu)", items: [
         { href: "/scanner", label: "Tarayıcı", icon: Search },
         { href: "/scanner/history", label: "Tarama Geçmişi", icon: Clock },
-        { href: "/lookup", label: "Hisse Sorgula", icon: Zap },
         { href: "/edge", label: "Sinyal Karnesi", icon: Target },
         { href: "/backtest", label: "Geçmiş Test", icon: FlaskConical },
     ] },
