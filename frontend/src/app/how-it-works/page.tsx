@@ -36,7 +36,7 @@ const ACCOUNTS: [string, string, string, string][] = [
     ],
     [
         "Eski kurallar (kontrol grubu)",
-        "Scanner sayfasındaki kalite puanı eşiği geçen küçük ve orta şirket sinyalleri. Ana kuralla kıyas için tutuluyor; Ayarlar’dan kapatılabilir.",
+        "Tarayıcı sayfasındaki kalite puanı eşiği geçen küçük ve orta şirket sinyalleri. Ana kuralla kıyas için tutuluyor; Ayarlar’dan kapatılabilir.",
         "Yükselişte alır; temkinli piyasada sınırlı sayıda pozisyon (varsayılan 1); düşüşte almaz.",
         "Stop, iki kâr hedefi, iz süren stop ve süre sınırı.",
     ],
@@ -53,24 +53,24 @@ const FIND: [string, string][] = [
 
 const PAGES: [string, [string, string, string][]][] = [
     ["Her gün baktıkların", [
-        ["/", "Ana sayfa", "Piyasa durumu, gece taramasının bulduğu hisseler ve tarama saati, açık pozisyonlar."],
+        ["/", "Ana Sayfa", "Otomatik işler çalıştı mı, piyasa durumu, gece taramasının bulduğu hisseler, üç hesabın özeti ve eldeki hisseler."],
         ["/orders", "Midas Emirleri", "Bugün Midas’ta ne alınır, ne satılır, stop nereye konur. Ana kural ve sıçrama hesabı ayrı bloklarda."],
-        ["/trades", "Paper Trades", "Üç sanal hesabın bütün işlemleri (açık ve kapanmış)."],
-        ["/pending", "Pending", "Kararı verilmiş, ertesi açılışı bekleyen alımlar."],
-        ["/performance", "Performance", "Hesapların kâr/zararı, sekme sekme: ana kural, sıçrama, eski kurallar."],
+        ["/trades", "Sanal İşlemler", "Üç sanal hesabın bütün işlemleri; üstten hesap seçilir."],
+        ["/pending", "Bekleyen Alımlar", "Kararı verilmiş, ertesi açılışı bekleyen alımlar."],
+        ["/performance", "Performans", "Hesapların kâr/zararı, sekme sekme: ana kural, sıçrama, eski kurallar."],
     ]],
     ["İzleme ve araçlar", [
-        ["/shadow", "Gölge Sinyaller", "İşlem açmadan kâğıt üstünde izlenen 10 kural. Ana kuralın piyasa şartsız hali, küçük şirket kırılımı ve geçmiş sınavda kalan eski fikirler burada."],
-        ["/charts", "Charts", "Tek bir hissenin grafiği."],
-        ["/chat", "AI Chat", "Yapay zekâ ile haftalık performans özeti ve sinyal testi. Karar vermez."],
+        ["/shadow", "Gölge Sinyaller", "İşlem açmadan kâğıt üstünde izlenen 10 kural. Her kuralın ne aradığı, hangi hisseyi ne zaman bulduğu, ne zaman alıp sattığı burada."],
+        ["/charts", "Grafikler", "Tek bir hissenin grafiği."],
+        ["/chat", "Yapay Zekâ", "Yapay zekâ ile haftalık performans özeti ve sinyal testi. Karar vermez."],
         ["/settings", "Ayarlar", "Otomatik tarama açık/kapalı ve eski kuralların ayarları. Ana kuralın ve sıçrama hesabının ayarı yoktur; kuralları sabittir."],
     ]],
     ["Eski kurallar (kontrol grubu)", [
-        ["/scanner", "Scanner", "Eski kurallarla elle tarama (kalite puanı)."],
+        ["/scanner", "Tarayıcı", "Eski kurallarla elle tarama (kalite puanı)."],
         ["/scanner/history", "Tarama Geçmişi", "Eski kuralların geçmiş taramaları."],
-        ["/lookup", "Manual Lookup", "Tek bir hisseyi eski kuralların puanıyla incele."],
+        ["/lookup", "Hisse Sorgula", "Tek bir hisseyi eski kuralların puanıyla incele."],
         ["/edge", "Sinyal Karnesi", "Eski kuralların sinyalleri sonradan ne yaptı."],
-        ["/backtest", "Backtest", "Eski kuralların geçmiş testi. Ana kuralın testi burada değil; laboratuvar dosyalarında."],
+        ["/backtest", "Geçmiş Test", "Eski kuralların geçmiş testi. Ana kuralın testi burada değil; laboratuvar dosyalarında."],
     ]],
 ];
 

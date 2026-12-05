@@ -1,6 +1,6 @@
 "use client";
 import { usePerformance, usePending, useRegime } from "@/hooks/useApi";
-import type { GrwScan, JobState, RegimeData, RuleCheck, SystemHealth, Trade } from "@/lib/api";
+import type { GrwScan, JobState, PerformanceSummary, RegimeData, RuleCheck, SystemHealth, Trade } from "@/lib/api";
 import { StrategyBadge } from "@/components/StrategyBadge";
 import { TrendingUp, TrendingDown, Activity, Clock, Target } from "lucide-react";
 
@@ -36,11 +36,15 @@ function MetricCard({
   );
 }
 
-function TypeBadge({ type }: { type?: string }) {
-  if (!type) return <span className="badge badge-blue">—</span>;
-  const colors: Record<string, string> = { A: "badge-green", B: "badge-blue", C: "badge-yellow" };
-  return <span className={`badge ${colors[type] || "badge-purple"}`}>{type}</span>;
-}
+/** Kapanış durumu → düz neden + rozet rengi. */
+const CLOSE_REASON: Record<string, [string, string]> = {
+  TARGET: ["hedefe ulaştı", "badge-green"],
+  STOPPED: ["stop oldu", "badge-red"],
+  TRAILED: ["satış şartı geldi", "badge-yellow"],
+  TIMEOUT: ["süre doldu", "badge-blue"],
+  MANUAL: ["elle kapatıldı", "badge-blue"],
+  REJECTED: ["alınmadı", "badge-blue"],
+};
 
 function PnlCell({ pnl, pct }: { pnl?: number | null; pct?: number | null }) {
   if (pnl == null) return <span style={{ color: "var(--text-muted)" }}>—</span>;
@@ -218,7 +222,7 @@ function GrwScanCard({ regime }: { regime: RegimeData }) {
         Geçmişte yükseliş aylarında ayda ortalama ~6–10 sinyal çıktı, nakit sınırıyla ~4–6&apos;sı alındı. Düşüş dönemlerinde haftalarca alım olmaması kuralın kendisidir, arıza değildir.
         {" "}<b>Ana kural dışı</b> sütunu, ana kuralın bakmadığı iki türü gösterir: 1 milyar $ altı şirketlerde aynı kırılım ve sıkışma olmadan
         günde en az +%10 / 3 kat hacimle sıçrayan hisseler. Ana kural hesabı bunları almaz. <b>Sıçrama</b> türü, satışı büyüyen şirketlerde ve
-        piyasa yükselişteyken <b>ayrı bir sanal hesapta (THR)</b> alınır; emirleri Midas Emirleri sayfasında, sonucu Performance sayfasında.
+        piyasa yükselişteyken <b>ayrı bir sanal hesapta (THR)</b> alınır; emirleri Midas Emirleri sayfasında, sonucu Performans sayfasında.
         Küçük şirket kırılımı yalnız izlenir (Gölge Sinyaller). Geçmiş testte sıçrama hesabı tek başına artıdaydı (+%12 ve +%66) ama endeksin altında kaldı.
       </div>
     </div>
@@ -283,7 +287,9 @@ function RuleCheckCard({ c }: { c: RuleCheck }) {
 }
 
 export default function DashboardPage() {
-  const { data: perf, isLoading: perfLoading } = usePerformance();
+  const { data: perf, isLoading: perfLoading } = usePerformance();          // ana kural hesabı (GRW)
+  const { data: perfThr } = usePerformance("THR");                           // sıçrama hesabı
+  const { data: perfOld } = usePerformance("LEGACY");                        // eski kurallar (kontrol grubu)
   const { data: pendingCount = 0, isLoading: pendingLoading } = usePending();
   const { data: regime, isLoading: regimeLoading } = useRegime();
 
@@ -301,14 +307,24 @@ export default function DashboardPage() {
   const netTotal = s ? (s.net_total_pnl_pct ?? s.total_pnl_pct) : 0;
   const openTrades = perf?.open_trades || [];
   const recentClosed = perf?.recent_closed || [];
+  // Tablolar üç hesabı birlikte gösterir (rozet hangi hesabın olduğunu söyler); sayılar hesap hesap ayrıdır.
+  const allOpen = [...openTrades, ...(perfThr?.open_trades || []), ...(perfOld?.open_trades || [])];
+  const allClosed = [...recentClosed, ...(perfThr?.recent_closed || []), ...(perfOld?.recent_closed || [])]
+    .sort((a: Trade, b: Trade) => String(b.exit_date || "").localeCompare(String(a.exit_date || "")));
+  const accounts: [string, string, PerformanceSummary | undefined][] = [
+    ["Ana kural (GRW)", "Büyüyen büyük şirkette hacimli kırılım", s],
+    ["Sıçrama hesabı (THR)", "Büyüyen şirkette tek günde %10+ sıçrama", perfThr?.summary],
+    ["Eski kurallar (kontrol grubu)", "Kalite puanlı küçük/orta şirket sinyalleri", perfOld?.summary],
+  ];
 
   return (
     <div>
       {/* Header */}
       <div style={{ marginBottom: 28 }}>
-        <h1 className="page-title gradient-text">Live Portfolio</h1>
+        <h1 className="page-title gradient-text">Ana Sayfa</h1>
         <p className="page-subtitle">
-          Sanal hesap · ana kural: {regime?.entries?.strategy === "LEGACY" ? "eski kurallar" : "büyüme + kırılım (GRW)"}
+          Üç sanal hesap · ana kural: {regime?.entries?.strategy === "LEGACY" ? "eski kurallar" : "büyüme + kırılım (GRW)"} ·
+          gerçek emirleri Midas&apos;ta siz verirsiniz (<a href="/orders" style={{ color: "var(--accent)" }}>Midas Emirleri</a>)
         </p>
       </div>
 
@@ -358,7 +374,7 @@ export default function DashboardPage() {
                 </span>
               ) : regime.confidence === "TENTATIVE" ? (
                 <span style={{ fontSize: "0.68rem", color: "var(--text-muted)", background: "rgba(255,255,255,0.06)", padding: "2px 8px", borderRadius: 4 }}>
-                  Unconfirmed
+                  henüz kesinleşmedi
                 </span>
               ) : null}
               {/* score_multiplier removed */}
@@ -434,69 +450,105 @@ export default function DashboardPage() {
           <strong style={{ color: "var(--text-primary)" }}>Neden hepsi sıfır?</strong> Aşağıdaki sayılar yalnız ana kuralın (büyüme + kırılım)
           sanal hesabıdır. Bu hesap 28 Kasım 2026&apos;da açıldı ve piyasa o günden beri yükselişte (BULL) olmadığı için henüz hiç işlem yapmadı;
           sıfırlar arıza değil, &quot;henüz alım yok&quot; demektir. Eski kuralların geçmiş işlemleri{" "}
-          <a href="/performance" style={{ color: "var(--accent)", fontWeight: 600 }}>Performance</a> sayfasında
+          <a href="/performance" style={{ color: "var(--accent)", fontWeight: 600 }}>Performans</a> sayfasında
           &quot;Eski kurallar&quot; ve &quot;H6S&quot; sekmelerinde duruyor.
         </div>
       )}
 
-      {/* Metrics */}
+      {/* Üç hesap yan yana */}
+      <div className="glass-card" style={{ padding: "16px 22px", marginBottom: 20 }}>
+        <h2 style={{ margin: "0 0 4px", fontSize: "1rem", fontWeight: 700 }}>Üç sanal hesap</h2>
+        <div style={{ fontSize: "0.78rem", color: "var(--text-muted)", marginBottom: 10 }}>
+          Her biri ayrı 10.000 $ ile başladı. Kâr/zarar, kapanan işlemlerin masraf sonrası toplamıdır. Ayrıntı:{" "}
+          <a href="/performance" style={{ color: "var(--accent)" }}>Performans</a>.
+        </div>
+        <div style={{ overflowX: "auto" }}>
+          <table className="data-table" style={{ fontSize: "0.8rem", width: "100%" }}>
+            <thead>
+              <tr><th>Hesap</th><th>Ne alır</th><th>Elde</th><th>Bekleyen alım</th><th>Kapanan</th><th>Kazanan / kaybeden</th><th>Net kâr/zarar</th></tr>
+            </thead>
+            <tbody>
+              {accounts.map(([name, what, a]) => {
+                const net = a ? (a.net_total_pnl ?? a.total_pnl) : null;
+                return (
+                  <tr key={name}>
+                    <td style={{ fontWeight: 600 }}>{name}</td>
+                    <td style={{ color: "var(--text-muted)" }}>{what}</td>
+                    <td>{a ? a.open_trades : "—"}</td>
+                    <td>{a ? a.pending_trades : "—"}</td>
+                    <td>{a ? a.closed_trades : "—"}</td>
+                    <td>{a ? `${a.net_wins ?? a.wins} / ${a.net_losses ?? a.losses}` : "—"}</td>
+                    <td style={{ fontWeight: 700, color: net == null || net === 0 ? "var(--text-muted)" : net > 0 ? "var(--green)" : "var(--red)" }}>
+                      {net == null ? "—" : `${net >= 0 ? "+" : "−"}$${Math.abs(net).toFixed(2)}`}
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      {/* Ana kural hesabının ayrıntısı */}
+      <div style={{ fontSize: "0.78rem", color: "var(--text-muted)", margin: "0 0 8px 2px" }}>
+        Ana kural hesabının ayrıntısı (yüzdeler kapanan işlemlerin toplamıdır):
+      </div>
       <div className="metrics-grid">
         <MetricCard
-          label="NET P&L % (maliyet sonrası)"
+          label="Net kâr/zarar % (masraf sonrası)"
           value={s ? `${netTotal >= 0 ? "+" : ""}${netTotal.toFixed(2)}%` : "—"}
-          sub={s ? `Ort. net ${(s.net_avg_pnl_pct ?? s.avg_pnl_pct).toFixed(2)}% / işlem · brüt ${s.total_pnl_pct.toFixed(2)}%` : undefined}
+          sub={s ? `İşlem başı ortalama ${(s.net_avg_pnl_pct ?? s.avg_pnl_pct).toFixed(2)}% · masrafsız ${s.total_pnl_pct.toFixed(2)}%` : undefined}
           positive={s ? netTotal >= 0 : undefined}
           icon={s && netTotal >= 0 ? TrendingUp : TrendingDown}
           color={s && netTotal >= 0 ? "green" : "red"}
         />
-        <MetricCard label="Net Win Rate" value={s ? `${s.net_win_rate ?? s.win_rate}%` : "—"} sub={s ? `${s.net_wins ?? s.wins}W / ${s.net_losses ?? s.losses}L · brüt %${s.win_rate}` : "—"} icon={Target} color="blue" />
-        <MetricCard label="Open Trades" value={s ? `${s.open_trades}` : "—"} icon={Activity} color="purple" />
-        <MetricCard label="Pending" value={`${pendingCount}`} sub="awaiting confirmation" icon={Clock} color="yellow" />
-        <MetricCard label="Avg Win" value={s ? `$${s.avg_win.toFixed(2)}` : "—"} positive={true} icon={TrendingUp} color="green" />
-        <MetricCard label="Avg Loss" value={s ? `$${s.avg_loss.toFixed(2)}` : "—"} positive={false} icon={TrendingDown} color="red" />
+        <MetricCard label="Kazanan işlem oranı" value={s ? `%${s.net_win_rate ?? s.win_rate}` : "—"} sub={s ? `${s.net_wins ?? s.wins} kazanan / ${s.net_losses ?? s.losses} kaybeden` : "—"} icon={Target} color="blue" />
+        <MetricCard label="Elde tutulan" value={s ? `${s.open_trades}` : "—"} sub="açık pozisyon" icon={Activity} color="purple" />
+        <MetricCard label="Bekleyen alım" value={`${pendingCount}`} sub="sıradaki açılışta alınır (üç hesap)" icon={Clock} color="yellow" />
+        <MetricCard label="Ortalama kazanç" value={s ? `$${s.avg_win.toFixed(2)}` : "—"} sub="kazanan işlem başına" positive={true} icon={TrendingUp} color="green" />
+        <MetricCard label="Ortalama kayıp" value={s ? `$${s.avg_loss.toFixed(2)}` : "—"} sub="kaybeden işlem başına" positive={false} icon={TrendingDown} color="red" />
       </div>
 
-      {/* Active Positions */}
+      {/* Elde tutulanlar (üç hesap) */}
       <div className="glass-card" style={{ marginBottom: 24, overflow: "hidden" }}>
         <div style={{ padding: "18px 22px", borderBottom: "1px solid var(--border)", display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-          <h2 style={{ margin: 0, fontSize: "1rem", fontWeight: 700 }}>🟢 Active Positions</h2>
-          <span className="badge badge-blue">{openTrades.length} OPEN</span>
+          <h2 style={{ margin: 0, fontSize: "1rem", fontWeight: 700 }}>🟢 Elde tutulan hisseler (üç hesap)</h2>
+          <span className="badge badge-blue">{allOpen.length} açık</span>
         </div>
         <div style={{ overflowX: "auto" }}>
-          {openTrades.length === 0 ? (
-            <div style={{ padding: 32, textAlign: "center", color: "var(--text-muted)" }}>No open positions</div>
+          {allOpen.length === 0 ? (
+            <div style={{ padding: 32, textAlign: "center", color: "var(--text-muted)" }}>
+              Şu an elde hisse yok. Bir alım olduğunda burada stopu ve satış kuralıyla görünür.
+            </div>
           ) : (
             <table className="data-table">
               <thead>
                 <tr>
-                  <th>Ticker</th><th>Type</th><th>Entry Date</th>
-                  <th>Entry $</th><th>Current $</th><th>Stop</th><th>Target</th>
-                  <th>Quality</th><th>P&amp;L</th>
+                  <th>Hisse · hesap</th><th>Alış günü</th><th>Alış</th><th>Son fiyat</th>
+                  <th>Stop</th><th>Ne zaman satılır</th><th>Kâr/zarar</th>
                 </tr>
               </thead>
               <tbody>
-                {openTrades.map((t: Trade) => {
+                {allOpen.map((t: Trade) => {
                   const cp = t.current_price;
-                  const hasLive = cp != null;
+                  const trend = ["GRW", "THR"].includes(String(t.strategy || "").toUpperCase());
                   return (
                     <tr key={t.id}>
                       <td><strong style={{ color: "var(--accent)" }}>{t.ticker}</strong><StrategyBadge strategy={t.strategy} /></td>
-                      <td><TypeBadge type={t.swing_type} /></td>
                       <td style={{ color: "var(--text-muted)", fontSize: "0.8rem" }}>{fmtDate(t.entry_date)}</td>
                       <td>${t.entry_price?.toFixed(2)}</td>
                       <td>
-                        {hasLive ? (
-                          <span style={{ fontWeight: 700, color: (cp! >= (t.entry_price || 0)) ? "var(--green)" : "var(--red)" }}>
-                            ${cp!.toFixed(2)}
+                        {cp != null ? (
+                          <span style={{ fontWeight: 700, color: (cp >= (t.entry_price || 0)) ? "var(--green)" : "var(--red)" }}>
+                            ${cp.toFixed(2)}
                           </span>
                         ) : <span style={{ color: "var(--text-muted)" }}>—</span>}
                       </td>
                       <td style={{ color: "var(--red)" }}>${t.stop_loss?.toFixed(2)}</td>
-                      <td style={{ color: "var(--green)" }}>{(t.target ?? 0) > 0 ? `$${t.target!.toFixed(2)}` : (["GRW", "THR"].includes(String(t.strategy || "").toUpperCase()) ? <span style={{ color: "var(--text-muted)" }} title="GRW / THR: hedef yok — kapanış 50 günlük ortalamanın altına inince ertesi açılışta satış">50g ort.</span> : <span style={{ color: "var(--text-muted)" }} title="H6S: hedef yok — 8. seans kapanışında çıkış">8 gün</span>)}</td>
-                      <td>
-                        <span className={`badge ${(t.quality_score || 0) >= 80 ? "badge-green" : (t.quality_score || 0) >= 65 ? "badge-blue" : "badge-yellow"}`}>
-                          {t.quality_score?.toFixed(0)}
-                        </span>
+                      <td style={{ fontSize: "0.8rem", color: "var(--text-secondary)" }}>
+                        {trend ? "Kapanış 50 günlük ortalamanın altına inince, ertesi açılışta"
+                          : (t.target ?? 0) > 0 ? <>Hedef <span style={{ color: "var(--green)" }}>${t.target.toFixed(2)}</span> ya da en çok {t.max_hold_days} gün</>
+                            : "Kendi kuralıyla (süre dolunca)"}
                       </td>
                       <td><PnlCell pnl={t.unrealized_pnl} pct={t.unrealized_pnl_pct} /></td>
                     </tr>
@@ -508,46 +560,41 @@ export default function DashboardPage() {
         </div>
       </div>
 
-      {/* Recent Closed — compact, link to Performance for full history */}
+      {/* Son kapananlar (üç hesap) */}
       <div className="glass-card" style={{ overflow: "hidden" }}>
         <div style={{ padding: "18px 22px", borderBottom: "1px solid var(--border)", display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-          <h2 style={{ margin: 0, fontSize: "1rem", fontWeight: 700 }}>📋 Recent Closed Trades</h2>
+          <h2 style={{ margin: 0, fontSize: "1rem", fontWeight: 700 }}>📋 Son satılanlar (üç hesap)</h2>
           <a href="/performance" style={{ fontSize: "0.78rem", color: "var(--accent)", textDecoration: "none", opacity: 0.8 }}>
-            View full history →
+            Tüm geçmiş →
           </a>
         </div>
         <div style={{ overflowX: "auto" }}>
-          {recentClosed.length === 0 ? (
-            <div style={{ padding: 32, textAlign: "center", color: "var(--text-muted)" }}>No closed trades yet</div>
+          {allClosed.length === 0 ? (
+            <div style={{ padding: 32, textAlign: "center", color: "var(--text-muted)" }}>Henüz satılan işlem yok.</div>
           ) : (
             <table className="data-table">
               <thead>
                 <tr>
-                  <th>Ticker</th><th>Type</th><th>Entry Date</th><th>Close Date</th>
-                  <th>Entry $</th><th>Exit $</th><th>P&amp;L %</th><th>Result</th>
+                  <th>Hisse · hesap</th><th>Alış günü</th><th>Satış günü</th>
+                  <th>Alış</th><th>Satış</th><th>Kâr/zarar %</th><th>Neden satıldı</th>
                 </tr>
               </thead>
               <tbody>
-                {recentClosed.slice(0, 8).map((t: Trade) => {
+                {allClosed.slice(0, 8).map((t: Trade) => {
                   const pct = t.realized_pnl_pct;
                   const win = (t.realized_pnl || 0) > 0;
-                  const statusColor =
-                    t.status === "TARGET" ? "badge-green" :
-                      t.status === "STOPPED" ? "badge-red" :
-                        t.status === "TRAILED" ? "badge-yellow" :
-                          t.status === "MANUAL" ? "badge-blue" : "badge-red";
+                  const [why, statusColor] = CLOSE_REASON[t.status] ?? [t.status, "badge-blue"];
                   return (
                     <tr key={t.id}>
-                      <td><strong>{t.ticker}</strong></td>
-                      <td><TypeBadge type={t.swing_type} /></td>
+                      <td><strong>{t.ticker}</strong><StrategyBadge strategy={t.strategy} /></td>
                       <td style={{ color: "var(--text-muted)", fontSize: "0.8rem" }}>{fmtDate(t.entry_date)}</td>
                       <td style={{ color: "var(--text-muted)", fontSize: "0.8rem" }}>{fmtDate(t.exit_date)}</td>
                       <td>${t.entry_price?.toFixed(2)}</td>
-                      <td>${t.exit_price?.toFixed(2) || "—"}</td>
+                      <td>{t.exit_price != null ? `$${t.exit_price.toFixed(2)}` : "—"}</td>
                       <td style={{ color: win ? "var(--green)" : "var(--red)", fontWeight: 600 }}>
                         {pct != null ? `${win ? "+" : ""}${pct.toFixed(2)}%` : "—"}
                       </td>
-                      <td><span className={`badge ${statusColor}`}>{t.status}</span></td>
+                      <td><span className={`badge ${statusColor}`}>{why}</span></td>
                     </tr>
                   );
                 })}

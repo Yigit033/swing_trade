@@ -7,6 +7,14 @@ import { RefreshCw, X, CheckSquare, TrendingUp, TrendingDown, Edit2, Search, Che
 import { StrategyBadge } from "@/components/StrategyBadge";
 
 type FilterStatus = "ALL" | "OPEN" | "CLOSED" | "PENDING";
+const STATUS_TR: Record<FilterStatus, string> = { ALL: "Tümü", OPEN: "Elde", PENDING: "Alış bekliyor", CLOSED: "Satıldı" };
+type Account = "ALL" | "GRW" | "THR" | "OLD";
+const ACCOUNT_TR: Record<Account, string> = { ALL: "Üç hesap birlikte", GRW: "Ana kural (GRW)", THR: "Sıçrama hesabı (THR)", OLD: "Eski kurallar" };
+/** İşlemin hesabı: GRW, THR; geri kalan her şey (boş, LEGACY, H6S, elle eklenen) eski kurallar hesabı. */
+const accountOf = (t: Trade): Account => {
+    const k = String(t.strategy || "").toUpperCase();
+    return k === "GRW" || k === "THR" ? k : "OLD";
+};
 
 const CLOSED_STATUSES = new Set(["STOPPED", "TRAILED", "TARGET", "MANUAL", "WIN", "LOSS", "CLOSED", "REJECTED", "TIMEOUT"]);
 
@@ -227,7 +235,10 @@ const PAGE_SIZE = 10;
 
 /* ─── MAIN PAGE ───────────────────────────────────── */
 export default function TradesPage() {
-    const { data: trades = [], isLoading: tradesLoading, isError: tradesError, refetch } = useTrades();
+    const { data: allTrades = [], isLoading: tradesLoading, isError: tradesError, refetch } = useTrades();
+    // Hesap seçimi: sayılar, grafikler ve tablo yalnız seçilen sanal hesabı gösterir (üç hesap ayrı paradır).
+    const [account, setAccount] = useState<Account>("ALL");
+    const trades = useMemo(() => account === "ALL" ? allTrades : allTrades.filter(t => accountOf(t) === account), [allTrades, account]);
     const { data: lastUpdate } = useTradesLastUpdate();
     const updatePricesMutation = useUpdatePrices();
     const { invalidateTrades, invalidatePerformance } = useInvalidateQueries();
@@ -407,12 +418,12 @@ export default function TradesPage() {
 
     // Donut data
     const donutData = [
-        { label: "Stopped", value: stats.statusCounts["STOPPED"] || 0, color: "#ef4444" },
-        { label: "Manual", value: (stats.statusCounts["MANUAL"] || 0) + (stats.statusCounts["I-MANUAL"] || 0), color: "#3b82f6" },
-        { label: "Timeout", value: stats.statusCounts["TIMEOUT"] || 0, color: "#a855f7" },
-        { label: "Target", value: stats.statusCounts["TARGET"] || 0, color: "#22c55e" },
-        { label: "Trailed", value: stats.statusCounts["TRAILED"] || 0, color: "#f59e0b" },
-        { label: "Rejected", value: stats.statusCounts["REJECTED"] || 0, color: "#64748b" },
+        { label: "Stop oldu", value: stats.statusCounts["STOPPED"] || 0, color: "#ef4444" },
+        { label: "Elle kapatıldı", value: (stats.statusCounts["MANUAL"] || 0) + (stats.statusCounts["I-MANUAL"] || 0), color: "#3b82f6" },
+        { label: "Süre doldu", value: stats.statusCounts["TIMEOUT"] || 0, color: "#a855f7" },
+        { label: "Hedefe ulaştı", value: stats.statusCounts["TARGET"] || 0, color: "#22c55e" },
+        { label: "Satış şartı geldi", value: stats.statusCounts["TRAILED"] || 0, color: "#f59e0b" },
+        { label: "Alınmadı", value: stats.statusCounts["REJECTED"] || 0, color: "#64748b" },
     ].filter(d => d.value > 0);
 
     // Bar data
@@ -441,13 +452,26 @@ export default function TradesPage() {
             ))}
             <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", marginBottom: 20 }}>
                 <div>
-                    <h1 className="page-title gradient-text">Paper Trades</h1>
-                    <p className="page-subtitle">{trades.length} total · {stats.open.length} open · {stats.closed.length} closed · {stats.pending.length} pending</p>
+                    <h1 className="page-title gradient-text">Sanal İşlemler</h1>
+                    <p className="page-subtitle">{ACCOUNT_TR[account]}: {trades.length} işlem · {stats.open.length} elde · {stats.pending.length} alış bekliyor · {stats.closed.length} satıldı</p>
+                    <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginTop: 10 }}>
+                        {(Object.keys(ACCOUNT_TR) as Account[]).map(a => (
+                            <button key={a} onClick={() => { setAccount(a); setPage(1); }}
+                                style={{
+                                    padding: "6px 14px", borderRadius: 8, border: "1px solid", cursor: "pointer", fontSize: "0.78rem", fontWeight: 600,
+                                    borderColor: account === a ? "var(--accent)" : "var(--border)",
+                                    background: account === a ? "rgba(59,130,246,0.15)" : "transparent",
+                                    color: account === a ? "var(--accent)" : "var(--text-secondary)",
+                                }}>
+                                {ACCOUNT_TR[a]} <span style={{ opacity: 0.6 }}>({a === "ALL" ? allTrades.length : allTrades.filter(t => accountOf(t) === a).length})</span>
+                            </button>
+                        ))}
+                    </div>
                 </div>
                 <button className="btn-secondary" onClick={handleUpdatePrices} disabled={updatingPrices}
                     style={{ display: "flex", alignItems: "center", gap: 6 }}>
                     {updatingPrices ? <span className="spinner" style={{ width: 14, height: 14 }} /> : <RefreshCw size={14} />}
-                    Update Prices
+                    Fiyatları güncelle
                 </button>
             </div>
 
@@ -460,21 +484,21 @@ export default function TradesPage() {
 
             {/* ─── Summary Cards ───────────────────────────── */}
             <div style={{ display: "flex", gap: 12, marginBottom: 20, flexWrap: "wrap" }}>
-                <StatCard icon="📊" label="Total Trades" value={String(stats.closed.length)}
-                    sub={`${stats.open.length} open · ${stats.pending.length} pending`} />
-                <StatCard icon="💰" label="Total P&L" value={`${stats.totalPnl >= 0 ? "+" : ""}$${stats.totalPnl.toFixed(2)}`}
+                <StatCard icon="📊" label="Satılan işlem" value={String(stats.closed.length)}
+                    sub={`${stats.open.length} elde · ${stats.pending.length} alış bekliyor`} />
+                <StatCard icon="💰" label="Toplam kâr/zarar (masrafsız)" value={`${stats.totalPnl >= 0 ? "+" : ""}$${stats.totalPnl.toFixed(2)}`}
                     accent={stats.totalPnl >= 0 ? "#22c55e" : "#ef4444"} />
-                <StatCard icon="🎯" label="Win Rate" value={`${stats.winRate.toFixed(1)}%`}
-                    sub={`${stats.wins.length}W / ${stats.losses.length}L`}
+                <StatCard icon="🎯" label="Kazanan işlem oranı" value={`${stats.winRate.toFixed(1)}%`}
+                    sub={`${stats.wins.length} kazanan / ${stats.losses.length} kaybeden`}
                     accent={stats.winRate >= 50 ? "#22c55e" : stats.winRate >= 40 ? "#f59e0b" : "#ef4444"} />
-                <StatCard icon="📈" label="Avg P&L" value={`${stats.avgPnl >= 0 ? "+" : ""}$${stats.avgPnl.toFixed(2)}`}
+                <StatCard icon="📈" label="İşlem başı ortalama" value={`${stats.avgPnl >= 0 ? "+" : ""}$${stats.avgPnl.toFixed(2)}`}
                     accent={stats.avgPnl >= 0 ? "#22c55e" : "#ef4444"} />
                 {formattedLastUpdate && (
                     <StatCard
                         icon="⏱️"
-                        label="Last Price Update"
+                        label="Son fiyat güncellemesi"
                         value={formattedLastUpdate.date}
-                        sub={formattedLastUpdate.time ? `at ${formattedLastUpdate.time}` : undefined}
+                        sub={formattedLastUpdate.time ? `saat ${formattedLastUpdate.time}` : undefined}
                     />
                 )}
             </div>
@@ -484,21 +508,21 @@ export default function TradesPage() {
                 <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(260px, 1fr))", gap: 14, marginBottom: 20 }}>
                     {/* Donut */}
                     <div className="glass-card" style={{ padding: 18 }}>
-                        <div style={{ fontSize: "0.82rem", fontWeight: 700, marginBottom: 14, color: "var(--text-secondary)" }}>Trade Outcomes</div>
+                        <div style={{ fontSize: "0.82rem", fontWeight: 700, marginBottom: 14, color: "var(--text-secondary)" }}>İşlemler nasıl kapandı?</div>
                         <DonutChart data={donutData} total={stats.closed.length} />
                     </div>
 
                     {/* Bar Chart */}
                     {barData.length > 0 && (
                         <div className="glass-card" style={{ padding: 18 }}>
-                            <div style={{ fontSize: "0.82rem", fontWeight: 700, marginBottom: 14, color: "var(--text-secondary)" }}>Trades by Type</div>
+                            <div style={{ fontSize: "0.82rem", fontWeight: 700, marginBottom: 14, color: "var(--text-secondary)" }}>Tipe göre (eski kurallar)</div>
                             <BarChart data={barData} />
                         </div>
                     )}
 
                     {/* P&L Over Time */}
                     <div className="glass-card" style={{ padding: 18 }}>
-                        <div style={{ fontSize: "0.82rem", fontWeight: 700, marginBottom: 14, color: "var(--text-secondary)" }}>Profit & Loss Over Time</div>
+                        <div style={{ fontSize: "0.82rem", fontWeight: 700, marginBottom: 14, color: "var(--text-secondary)" }}>Zaman içinde kâr/zarar</div>
                         <PnLChart trades={trades} />
                     </div>
                 </div>
@@ -519,7 +543,7 @@ export default function TradesPage() {
                                 color: filter === s ? "var(--accent)" : "var(--text-secondary)",
                                 cursor: "pointer", fontSize: "0.78rem", fontWeight: 600,
                             }}>
-                            {s} <span style={{ opacity: 0.6 }}>({count})</span>
+                            {STATUS_TR[s]} <span style={{ opacity: 0.6 }}>({count})</span>
                         </button>
                     );
                 })}
@@ -527,12 +551,12 @@ export default function TradesPage() {
                 <div style={{ marginLeft: "auto", display: "flex", gap: 8, alignItems: "center" }}>
                     <select className="input" value={typeFilter} onChange={e => setTypeFilter(e.target.value)}
                         style={{ padding: "5px 10px", fontSize: "0.78rem", width: 110 }}>
-                        <option>All Types</option>
+                        <option value="All Types">Tüm tipler (eski kurallar)</option>
                         {["A", "B", "C", "S"].map(t => <option key={t} value={t}>{t}</option>)}
                     </select>
                     <div style={{ position: "relative" }}>
                         <Search size={13} style={{ position: "absolute", left: 8, top: "50%", transform: "translateY(-50%)", color: "var(--text-muted)" }} />
-                        <input className="input" placeholder="Search..."
+                        <input className="input" placeholder="Hisse ara..."
                             value={search} onChange={e => setSearch(e.target.value)}
                             style={{ paddingLeft: 28, width: 140, fontSize: "0.78rem", padding: "5px 10px 5px 28px" }} />
                     </div>
@@ -542,7 +566,7 @@ export default function TradesPage() {
             {/* ─── Trade Table ─────────────────────────────── */}
             <div className="glass-card" style={{ overflow: "hidden" }}>
                 {filtered.length === 0 ? (
-                    <div style={{ padding: 48, textAlign: "center", color: "var(--text-muted)" }}>Bu filtre için trade bulunamadı.</div>
+                    <div style={{ padding: 48, textAlign: "center", color: "var(--text-muted)" }}>Bu seçimde işlem yok.</div>
                 ) : (
                     <>
                         <div style={{ overflowX: "auto" }}>
@@ -550,17 +574,17 @@ export default function TradesPage() {
                                 <thead>
                                     <tr>
                                         <th>#</th>
-                                        <th>Ticker</th>
-                                        <th>Type</th>
-                                        <th>Entry Date</th>
-                                        <th>Close Date</th>
-                                        <th>Entry $</th>
-                                        <th>Current $</th>
-                                        <th>Exit $</th>
-                                        <th>P&L $</th>
-                                        <th>P&L %</th>
-                                        <th>Result</th>
-                                        <th>Actions</th>
+                                        <th>Hisse · hesap</th>
+                                        <th>Tip</th>
+                                        <th>Alış günü</th>
+                                        <th>Satış günü</th>
+                                        <th>Alış</th>
+                                        <th>Son fiyat</th>
+                                        <th>Satış</th>
+                                        <th>Kâr/zarar $</th>
+                                        <th>Kâr/zarar %</th>
+                                        <th>Durum</th>
+                                        <th>İşlem</th>
                                     </tr>
                                 </thead>
                                 <tbody>

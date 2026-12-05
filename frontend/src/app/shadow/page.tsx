@@ -15,47 +15,87 @@ const pct = (v: number | null | undefined, d = 2) =>
 const tone = (v: number | null | undefined) =>
     v === null || v === undefined ? "var(--text-muted)" : v > 0 ? "var(--success)" : v < 0 ? "var(--danger)" : "var(--text-muted)";
 
-const NAMES: Record<string, { title: string; desc: string }> = {
-    H5: {
-        title: "H5 · Bilanço sürprizi",
-        desc: "EPS sürprizi ≥ %10 ve tepki günü yükselen kapanış → ertesi açılış, 2.5×ATR stop, 20 seans. Düzeltilmiş geçmiş testlerde rastgele hisseden iyi değil; portföy 2016–2020 −%18, 2021–26 −%27 (Lab v3 Ek S).",
-    },
-    H4: {
-        title: "H4 · İçeriden alım kümesi",
-        desc: "30 günde ≥2 yönetici/direktör, ≥100K$ açık piyasa alımı (SEC Form 4) → ertesi açılış, 2.5×ATR stop, 20 seans. Düzeltilmiş geçmiş testlerde rastgele hisseden anlamlı biçimde iyi değil; portföy 2016–2020 +%16 (endeks +%102), 2021–26 −%12 (Lab v3 Ek S).",
-    },
-    H6S: {
-        title: "H6S · Profesyonel VCE (eski canlı kural)",
-        desc: "H6 sinyalleri + küçük hisse (IWM) piyasa freni (ayı piyasasında giriş yok, temkinli piyasada en çok 1) + 2.5×ATR felaket stop'u → ertesi açılış, 8. seans kapanışı. Geçmiş testlerde para kazandırmadı: hiç kullanılmamış 2016–2020 yıllarında hesap −%56 (endeks +%98); 2021–26'daki eski +%66 sonucu bir veri kusurundan geliyordu, düzeltilince −%30 (Lab v3 Ek R). Gerçek para adayı değil; karar bu ileri testte.",
-    },
-    H6SR: {
-        title: "H6SR · Kazananı koştur (H6S'nin çıkış varyantı)",
-        desc: "H6S ile aynı sinyal, aynı piyasa freni ve aynı 2.5×ATR stop. Fark yalnız çıkışta: 8. seans kapanışında kârdaysa satmaz, iz süren stopla (en yüksek kapanış − 2.5×ATR) en çok 40 seans tutar. Düzeltilmiş geçmiş testlerde o da ekside (2016–2020 −%27, 2021–26 −%23; Lab v3 Ek R) — karar bu ileri testte.",
-    },
-    MOM: {
-        title: "MOM · Lider rotasyonu (büyük hisseler, aylık)",
-        desc: "Piyasa değeri 10 milyar $ üstü likit hisselerde ay sonunda karar: son 12 ayın (son ay hariç) en güçlü 10 hissesi tutulur; sırası 20'nin altına düşen ya da 200 günlük ortalamasının altına inen satılır; yeni alım yalnız piyasa yükseliş rejimindeyken. Stop yok. Geçmiş sınavda KALDI: 2016–2020 +%301 ama 2021–26 +%22 ve hesap −%71 eridi (Lab v3 Ek T). Kullanıcı kararıyla yalnız ileri testte; gerçek para adayı değil.",
-    },
+/** Her kuralın düz anlatımı: ne arar, ne zaman alır, ne zaman satar. Kaynak: swing_trader/shadow/rules.py (PARAMS_*).
+ *  Kural değişirse (yeni ön kayıt) burası ve "Nasıl çalışır?" sayfası birlikte güncellenir. */
+type Rule = {
+    short: string; family: string; finds: string; buys: string; sells: string; past: string;
+    hold?: number;        // süreli çıkış: en çok bu kadar seans tutulur
+    maxHold?: number;     // kazananı tutan kural: kârdaysa en çok bu kadar seans
+    money?: boolean;      // bu kuralın paralı sanal hesabı da var (Midas Emirleri)
+};
+const SAME_EXIT = "Stop: sinyal gününün en düşüğü (alışın en çok %8 altı). Stop olmazsa kapanış 50 günlük ortalamanın altına inince ertesi açılışta. Süre sınırı yok.";
+const RULES: Record<string, Rule> = {
     GRW: {
-        title: "GRW · Büyüme + kırılım (canlı paper ürün)",
-        desc: "Fiyatı 10 $, piyasa değeri 1 milyar $ üstü likit hisselerde VCE kırılımı; yalnız son çeyrek satışı geçen yıla göre en az %25 artmış ve net kârı da artmış şirketlerde (SEC bilançoları) ve piyasa yükseliş rejimindeyken → ertesi açılış. Stop kırılım gününün dibi (en çok %8); kapanış 50 günlük ortalamanın altına inince ertesi açılışta satılır, süre sınırı yok. Boyut: işlem başına hesabın %1'i riske atılır, pozisyon en çok %25. Geçmiş ölçümde hesabı büyüttü ama endeksin gerisinde kaldı (2016–2020 +%36, endeks +%102; 2021–26 +%64, endeks +%99) ve bu kural sonuçlar görüldükten sonra seçildi (Lab v3 Ek V). Kullanıcı kararıyla yalnız ileri testte; gerçek para adayı değil.",
+        short: "Ana kural", family: "Büyüyen şirket", money: true,
+        finds: "Büyük şirket (en az 1 milyar $), son çeyrek satışı en az %25 büyümüş. Bir süre sıkıştıktan sonra normalin 1.5 katı hacimle 20 günlük zirvesini kırdı.",
+        buys: "Sinyalin ertesi açılışında; yalnız piyasa yükselişteyken.",
+        sells: SAME_EXIT, past: "+%36 / +%64 (endeks +%102 / +%99)",
     },
     GRWA: {
-        title: "GRWA · Büyüme + kırılım, piyasa şartı olmadan (GRW'nin rakibi)",
-        desc: "GRW ile aynı her şey; tek fark piyasa düşüşteyken ya da kararsızken de alması. Geçmiş testte iki dönemde de daha çok kazandırdı (+%76 ve +%88) ama düşüşü daha derindi (−%29) ve kârı birkaç işlemden geldi; o yüzden canlıya alınmadı (Lab v3 Ek AA). Dışarıdan gelen bir inceleme bu kararı sorguladı; cevabı burada, gerçek zamanlı kayıtla arıyoruz. İşlem açmaz.",
-    },
-    SML: {
-        title: "SML · Küçük şirkette büyüme + kırılım (ana kural dışı)",
-        desc: "Ana kuralla aynı her şey; tek fark şirketin küçük olması (piyasa değeri 300 milyon – 1 milyar $). Geçmiş testte tek başına iki dönemde de zarar etti (−%6 ve −%8, az işlem), ana kurala eklenince de daha az kazandırdı (Lab v3 Ek AF: KALDI). Ana kuralın kaçırdığı küçük şirketleri görmek için burada izleniyor. İşlem açmaz.",
+        short: "Piyasa şartsız ana kural", family: "Büyüyen şirket",
+        finds: "Ana kuralla aynı hisseler.",
+        buys: "Ertesi açılışta; piyasa düşüşte olsa da alır (tek fark bu).",
+        sells: SAME_EXIT, past: "+%76 / +%88 ama düşüş daha derin (−%29)",
     },
     THR: {
-        title: "THR · Hacimli sıçrama, sıkışma şartı olmadan (ana kural dışı)",
-        desc: "Büyüyen şirket bir günde en az %10 yükselip normalin en az 3 katı hacimle 20 günün zirvesine çıkıyor; öncesinde sakinleşme aranmıyor (haberle fırlayanlar). Geçmiş testte tek başına iki dönemde de artıdaydı (+%12 ve +%66) ama endeksin altında kaldı; ana kurala eklenince 2021–26'da hesabı eksiye çekti (Lab v3 Ek AF: KALDI). Burada gerçek zamanlı izleniyor. İşlem açmaz.",
+        short: "Sıçrama", family: "Büyüyen şirket", money: true,
+        finds: "Satışı büyüyen şirket (en az 300 milyon $) tek günde en az %10 yükseldi, hacim normalin en az 3 katı, 20 günlük zirvenin üstünde kapandı. Öncesinde sıkışma aranmaz.",
+        buys: "Ertesi açılışta; yalnız piyasa yükselişteyken.",
+        sells: SAME_EXIT, past: "+%12 / +%66",
+    },
+    SML: {
+        short: "Küçük şirket kırılımı", family: "Büyüyen şirket",
+        finds: "Ana kuralın aynısı, yalnız şirket küçük (300 milyon – 1 milyar $).",
+        buys: "Ertesi açılışta; yalnız piyasa yükselişteyken.",
+        sells: SAME_EXIT, past: "−%6 / −%8",
     },
     H6: {
-        title: "H6 · Sade VCE (canlı ürünün rakibi)",
-        desc: "Canlı evren + sert filtreler + bilanço kapısı + VCE tetiği; RVOL, RSI, Weinstein, skor, rejim, top N, gap, stop yok → ertesi açılış, 8. seans kapanışı.",
+        short: "Sade kırılım", family: "Sade kırılım (küçük ve orta şirket)", hold: 8,
+        finds: "Küçük ya da orta şirket sıkıştıktan sonra hacimle zirvesini kırdı. Büyüme ve piyasa şartı yok.",
+        buys: "Ertesi açılışta, her piyasada.",
+        sells: "8. seansın kapanışında. Stop yok.", past: "ayrı ölçülmedi",
     },
+    H6S: {
+        short: "Frenli kırılım", family: "Sade kırılım (küçük ve orta şirket)", hold: 8,
+        finds: "Sade kırılımla aynı hisseler.",
+        buys: "Ertesi açılışta; küçük şirket endeksi düşüşteyse almaz, temkinliyse en çok 1 pozisyon.",
+        sells: "Stop: alışın 2.5 günlük hareket altı. Stop olmazsa 8. seansın kapanışında.", past: "−%56 / −%30",
+    },
+    H6SR: {
+        short: "Kazananı tut", family: "Sade kırılım (küçük ve orta şirket)", hold: 8, maxHold: 40,
+        finds: "Frenli kırılımla aynı hisseler, aynı alış.",
+        buys: "Frenli kırılımla aynı.",
+        sells: "Stop aynı. 8. seans kapanışında zarardaysa satılır; kârdaysa satılmaz, en yüksek kapanışın 2.5 günlük hareket altından izlenir (en çok 40 seans).",
+        past: "−%27 / −%23",
+    },
+    H5: {
+        short: "Bilanço sürprizi", family: "Haber", hold: 20,
+        finds: "Şirket kârını beklentinin en az %10 üstünde açıkladı ve açıklamadan sonraki ilk gün yükselişle kapandı.",
+        buys: "O günün ertesi açılışında.",
+        sells: "Stop: alışın 2.5 günlük hareket altı. Stop olmazsa 20. seansın kapanışında.", past: "−%18 / −%27",
+    },
+    H4: {
+        short: "İçeriden alım", family: "Haber", hold: 20,
+        finds: "Son 30 günde en az 2 yönetici kendi parasıyla toplam en az 100.000 $ hisse aldı (resmî bildirim).",
+        buys: "Bildirimin ertesi açılışında.",
+        sells: "Stop: alışın 2.5 günlük hareket altı. Stop olmazsa 20. seansın kapanışında.", past: "+%16 / −%12",
+    },
+    MOM: {
+        short: "Lider rotasyonu", family: "Lider rotasyonu (ayda bir)",
+        finds: "Dev şirketlerden (en az 10 milyar $) son 12 ayda en çok yükselen 10 hisseden biri (son ay sayılmaz) ve 200 günlük ortalamasının üstünde.",
+        buys: "Karar ayın son seansında, alım ertesi açılışta; yalnız piyasa yükselişteyken.",
+        sells: "Ay sonunda sırası 20'nin altına düşerse ya da 200 günlük ortalamanın altına inerse ertesi açılışta. Stop yok.",
+        past: "+%301 / +%22, düşüş −%71",
+    },
+};
+const ORDER = ["GRW", "GRWA", "THR", "SML", "H6", "H6S", "H6SR", "H5", "H4", "MOM"];
+const ruleName = (code: string) => RULES[code]?.short ?? code;
+
+const GATE_LABEL: Record<string, string> = {
+    "TOPLANIYOR": "Kayıt toplanıyor",
+    "BELİRSİZ": "Belirsiz",
+    "TERFİ ADAYI": "Canlıya aday",
+    "KALDI": "Kaldı",
 };
 
 const GATE_COLOR: Record<string, string> = {
@@ -66,34 +106,34 @@ const GATE_COLOR: Record<string, string> = {
 };
 
 const STATUS_LABEL: Record<string, string> = {
-    PENDING: "⏳ Girişi bekliyor",
-    OPEN: "🟢 Açık",
-    CLOSED: "✅ Kapandı",
-    SKIPPED: "⏭️ Atlandı",
+    PENDING: "⏳ Alış bekliyor",
+    OPEN: "🟢 Elde",
+    CLOSED: "✅ Satıldı",
+    SKIPPED: "⏭️ Alınmadı",
 };
 
 const REASON_LABEL: Record<string, string> = {
-    NOT_IN_POOL: "Havuz dışı (fiyat/hacim/cap)",
+    NOT_IN_POOL: "Şirket bu kuralın aradığı boyutta ya da işlem hacminde değil",
     NOT_IN_UNIVERSE: "NASDAQ/NYSE hisse senedi değil",
-    TICKER_BUSY: "Aynı hissede açık gölge pozisyon",
-    NO_ENTRY_BAR: "Giriş günü bar yok",
-    ATR_UNAVAILABLE: "ATR hesaplanamadı",
+    TICKER_BUSY: "Bu kural aynı hisseyi zaten elde tutuyor",
+    NO_ENTRY_BAR: "Alış günü fiyat verisi yok",
+    ATR_UNAVAILABLE: "Günlük hareket hesaplanamadı (stop konamaz)",
     NO_PRICE_DATA: "Fiyat verisi yok",
-    NO_SIGNAL_BAR: "Sinyal günü bar yok",
-    STOP: "Stop",
-    TIME: "Süre doldu (H4/H5 20, H6/H6S 8 seans; H6SR 8. seansta kârda değildi)",
-    TRAIL: "İz süren çıkış (H6SR: iz süren stop; GRW: kapanış 50 günlük ortalamanın altına indi)",
-    NOT_BULL: "Piyasa yükseliş rejiminde değil (alım yok)",
+    NO_SIGNAL_BAR: "Sinyal günü fiyat verisi yok",
+    STOP: "Stop oldu",
+    TIME: "Süre doldu",
+    TRAIL: "Satış şartı geldi (iz süren stop ya da kapanış 50 günlük ortalamanın altına indi)",
+    NOT_BULL: "Piyasa yükselişte değil",
     NO_GROWTH_DATA: "Büyüme verisi yok ya da eski (SEC)",
-    GROWTH_FAIL: "Büyüme şartı sağlanmadı (satış < %25 ya da net kâr/zarar iyileşmedi)",
-    GAP_BELOW_STOP: "Açılış kırılım gününün dibinin altında (işlem yok)",
+    GROWTH_FAIL: "Büyüme şartı tutmuyor (satış %25 büyümemiş ya da net sonuç iyileşmemiş)",
+    GAP_BELOW_STOP: "Açılış sinyal gününün dibinin altında geldi",
     TIME_MAX: "En uzun tutuş doldu (40 seans)",
     RANK: "Rotasyon: sırası 20'nin altına düştü",
     TREND: "Rotasyon: 200 günlük ortalamanın altına indi",
     POOL: "Rotasyon: büyük hisse havuzundan çıktı",
     NA: "Rotasyon: skor hesaplanamadı",
-    BEAR_REGIME: "Küçük hisse piyasası ayıda (giriş yok)",
-    CAUTION_CAPACITY: "Temkinli piyasa: açık pozisyon sınırı dolu",
+    BEAR_REGIME: "Küçük şirket endeksi düşüşte",
+    CAUTION_CAPACITY: "Temkinli piyasa: 1 pozisyon sınırı dolu",
 };
 
 function Check({ ok, label }: { ok: boolean; label: string }) {
@@ -204,32 +244,48 @@ function ReadingNote({ x }: { x: ShadowReading }) {
     );
 }
 
+function Line({ k, children }: { k: string; children: React.ReactNode }) {
+    return <div style={{ fontSize: 12, lineHeight: 1.5 }}><span style={{ color: "var(--text-muted)" }}>{k}: </span>{children}</div>;
+}
+
 function StrategyCard({ r }: { r: ShadowStrategyReport }) {
-    const meta = NAMES[r.strategy] || { title: r.strategy, desc: "" };
+    const rule = RULES[r.strategy];
     const g = r.gate;
     const color = GATE_COLOR[g.status] || "var(--text-muted)";
     const ci = r.net_ci95 || [null, null];
     const bench = r.benchmark || "IWM";
-    const bps = Math.round((r.cost_pct ?? 0.5) * 100);
     return (
         <div className="card" style={{ borderLeft: `3px solid ${color}` }}>
             <div style={{ display: "flex", justifyContent: "space-between", gap: 8, flexWrap: "wrap" }}>
-                <strong>{meta.title}</strong>
-                <span style={{ color, fontWeight: 700, fontSize: 13 }}>{g.status}</span>
+                <strong>{ruleName(r.strategy)} <span style={{ color: "var(--text-muted)", fontWeight: 400 }}>· {r.strategy}</span></strong>
+                <span style={{ color, fontWeight: 700, fontSize: 13 }}>{GATE_LABEL[g.status] || g.status}</span>
             </div>
-            <div style={{ color: "var(--text-muted)", fontSize: 12, margin: "6px 0 12px" }}>{meta.desc}</div>
+            {rule && (
+                <div style={{ margin: "8px 0 12px" }}>
+                    <Line k="Ne arar">{rule.finds}</Line>
+                    <Line k="Ne zaman alır">{rule.buys}</Line>
+                    <Line k="Ne zaman satar">{rule.sells}</Line>
+                    <Line k="Geçmiş sınav (2016–2020 / 2021–26)">{rule.past}</Line>
+                    {rule.money && <Line k="Not">Bu kuralın paralı sanal hesabı da var; emirleri Midas Emirleri sayfasında.</Line>}
+                </div>
+            )}
+            <div style={{ fontSize: 11, color: "var(--text-muted)", marginBottom: 4 }}>
+                Canlı kayıt: {r.closed} satılan işlem · {r.months_live.toFixed(1)} ay
+                {r.late_decisions > 0 && ` · ${r.late_decisions} geç karar (sayılmaz)`}
+                {r.warmup > 0 && ` · ${r.warmup} ısınma kaydı (sayılmaz)`}
+            </div>
             <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(120px, 1fr))", gap: 10, marginBottom: 12 }}>
-                <div><div style={{ fontSize: 11, color: "var(--text-muted)" }}>Net ort. ({bps} bps)</div>
+                <div><div style={{ fontSize: 11, color: "var(--text-muted)" }}>İşlem başı ortalama (masraf sonrası)</div>
                     <div style={{ fontWeight: 700, color: tone(r.net_mean) }}>{pct(r.net_mean)}</div></div>
-                <div><div style={{ fontSize: 11, color: "var(--text-muted)" }}>%95 güven aralığı</div>
+                <div><div style={{ fontSize: 11, color: "var(--text-muted)" }}>Ortalamanın olası aralığı</div>
                     <div style={{ fontWeight: 600 }}>{ci[0] === null ? "—" : `${pct(ci[0])} … ${pct(ci[1])}`}</div></div>
-                <div><div style={{ fontSize: 11, color: "var(--text-muted)" }}>Kazanma oranı</div>
+                <div><div style={{ fontSize: 11, color: "var(--text-muted)" }}>Kazanan işlem oranı</div>
                     <div style={{ fontWeight: 600 }}>{r.win_rate === undefined ? "—" : `%${r.win_rate.toFixed(0)}`}</div></div>
-                <div><div style={{ fontSize: 11, color: "var(--text-muted)" }}>{bench}’e göre (işlem başı)</div>
+                <div><div style={{ fontSize: 11, color: "var(--text-muted)" }}>İşlem başı endeks ({bench}) farkı</div>
                     <div style={{ fontWeight: 600, color: tone(r.excess_iwm_mean) }}>{pct(r.excess_iwm_mean)}</div></div>
-                <div><div style={{ fontSize: 11, color: "var(--text-muted)" }}>{r.sizing ? "Portföy (%1 risk/işlem)" : "Portföy (%10/işlem)"}</div>
+                <div><div style={{ fontSize: 11, color: "var(--text-muted)" }}>{r.sizing ? "10.000 $ ile olsaydı (%1 risk)" : "10.000 $ ile olsaydı (%10/işlem)"}</div>
                     <div style={{ fontWeight: 600, color: tone(r.portfolio_10pct?.total_pct) }}>{pct(r.portfolio_10pct?.total_pct, 1)}</div></div>
-                <div><div style={{ fontSize: 11, color: "var(--text-muted)" }}>{bench} al-tut</div>
+                <div><div style={{ fontSize: 11, color: "var(--text-muted)" }}>Aynı sürede endeks ({bench})</div>
                     <div style={{ fontWeight: 600, color: tone(r.iwm_buy_hold_pct) }}>{pct(r.iwm_buy_hold_pct, 1)}</div></div>
             </div>
             {r.portfolio_no_brake && (
@@ -237,29 +293,95 @@ function StrategyCard({ r }: { r: ShadowStrategyReport }) {
                     Aynı işlemler, kayıp freni olmadan (her işlemde %1 risk):{" "}
                     <strong style={{ color: tone(r.portfolio_no_brake.total_pct) }}>{pct(r.portfolio_no_brake.total_pct, 1)}</strong>{" "}
                     · en büyük düşüş {pct(r.portfolio_no_brake.max_dd_pct, 1)} (frenli: {pct(r.portfolio_10pct?.total_pct, 1)} · {pct(r.portfolio_10pct?.max_dd_pct, 1)}).
-                    Geçmiş testte frensiz hesap bir dönemde daha iyi, diğerinde çok daha kötüydü; burada yan yana izleniyor.
                 </div>
             )}
-            <div style={{ fontSize: 12, color: "var(--text-muted)", marginBottom: 8 }}>
-                Kapanan {r.closed} · değerlendirmeye giren {r.eligible_closed} / {g.need_closed} · {r.months_live.toFixed(1)} / {g.need_months} ay
-                {r.late_decisions > 0 && ` · geç karar ${r.late_decisions}`}
-                {r.warmup > 0 && ` · ısınma ${r.warmup}`}
-            </div>
+            <div style={{ fontSize: 11, color: "var(--text-muted)", marginBottom: 4 }}>Canlıya aday olması için dört şart:</div>
             <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(200px, 1fr))", gap: 4 }}>
-                <Check ok={g.F1_sample} label={`F1 örneklem: ≥${g.need_months} ay ve ≥${g.need_closed} işlem`} />
-                <Check ok={g.F2_net_ci_gt0} label="F2 net ort. > 0 ve güven aralığı alt sınırı > 0" />
-                <Check ok={g.F3_beats_iwm} label={`F3 portföy ${bench} al-tut'u geçiyor`} />
-                <Check ok={g.F4_maxdd_lt35} label="F4 maks. düşüş < %35" />
+                <Check ok={g.F1_sample} label={`Yeterli kayıt: ${r.months_live.toFixed(1)} / ${g.need_months} ay ve ${r.eligible_closed} / ${g.need_closed} işlem`} />
+                <Check ok={g.F2_net_ci_gt0} label="Ortalama kazanç şansla açıklanamayacak kadar sıfırın üstünde" />
+                <Check ok={g.F3_beats_iwm} label={`Hesap endeksi (${bench}) geçiyor`} />
+                <Check ok={g.F4_maxdd_lt35} label="En büyük düşüş %35'ten az" />
             </div>
         </div>
     );
+}
+
+/** "2026-12-04" → "4 Ara Cum". */
+const dayTr = (iso?: string | null) => iso
+    ? new Date(iso.slice(0, 10) + "T12:00:00").toLocaleDateString("tr-TR", { day: "numeric", month: "short", weekday: "short" })
+    : "—";
+const usd = (v?: number | null) => v == null ? "—" : `$${v.toFixed(2)}`;
+/** Sinyalden sonraki ilk hafta içi gün (resmî tatil bilinmez; tatilse alış bir sonraki seansa kayar). */
+function nextWeekday(iso: string): string {
+    const d = new Date(iso.slice(0, 10) + "T12:00:00");
+    do { d.setDate(d.getDate() + 1); } while (d.getDay() === 0 || d.getDay() === 6);
+    return d.toLocaleDateString("tr-TR", { day: "numeric", month: "short", weekday: "short" });
+}
+
+/** Kuralın bu hisseyi neden bulduğunu gösteren ölçü (defterdeki ``key``). */
+function evidence(t: ShadowTrade): string | null {
+    if (t.key == null) return null;
+    if (t.strategy === "H5") return `kâr beklentinin %${t.key.toFixed(0)} üstünde`;
+    if (t.strategy === "H4") return `yöneticiler $${Math.round(t.key / 1000)}K hisse aldı`;
+    if (t.strategy === "MOM") return `12 ay getirisi %${(t.key * 100).toFixed(0)} (son ay hariç)`;
+    if (["GRW", "GRWA", "SML", "THR"].includes(t.strategy)) return `son 12 ay getirisi %${(t.key * 100).toFixed(0)}`;
+    return null;
+}
+
+/** Son koşuda bir kuralın özeti: kaç hisse buldu, kaçını neden almadı (``last_run[kural]``). */
+function runSummary(code: string, v: Record<string, unknown> | null | undefined): { text: string; bad: boolean } {
+    if (!v) return { text: "bu koşuda çalışmadı", bad: true };
+    if ("error" in v) return { text: `hata: ${String(v.error)}`, bad: true };
+    const deferred = "deferred" in v ? ` · ertelendi (${String(v.deferred)}), sonraki koşuda yeniden denenir` : "";
+    if (code === "MOM")
+        return {
+            text: (v.rebalance
+                ? `ay sonu kararı verildi: ${String(v.buys ?? 0)} alım, ${String(v.sells ?? 0)} satış`
+                : `karar günü değil (ayda bir karar verir${v.last_rebalance ? `; son karar ${dayTr(String(v.last_rebalance))}` : ""})`) + deferred,
+            bad: !!deferred,
+        };
+    let found = Number(v.hits ?? v.events ?? 0);
+    let extra = "";
+    if (code === "H4") {
+        const done = (Array.isArray(v.processed) ? v.processed : []) as { day?: string; events?: number }[];
+        found = done.reduce((n, d) => n + Number(d.events ?? 0), 0);
+        const waiting = (Array.isArray(v.pending_days) ? v.pending_days.length : 0) - done.length;
+        extra = done.length ? ` (${done.map(d => dayTr(d.day)).join(", ")} bildirimleri)` : "";
+        if (waiting > 0) extra += ` · ${waiting} gün sırada`;
+    }
+    const parts = [`${found} hisse buldu${extra}`];
+    if (typeof v.PENDING === "number" && v.PENDING > 0) parts.push(`${v.PENDING} alış kararı`);
+    for (const k of Object.keys(REASON_LABEL))
+        if (typeof v[k] === "number" && (v[k] as number) > 0) parts.push(`${v[k]} alınmadı: ${REASON_LABEL[k]}`);
+    const fallback = v.universe_source === "static_fallback";
+    if (fallback) parts.push("tarama listesi yedek kaynaktan geldi");
+    return { text: parts.join(" · ") + deferred, bad: fallback || !!deferred };
+}
+
+/** "Ne zaman satılır" hücresi: satıldıysa ne zaman ve neden; elde ise kuralın satış şartı ve kalan süre. */
+function exitCell(t: ShadowTrade): React.ReactNode {
+    const rule = RULES[t.strategy];
+    if (t.status === "SKIPPED") return "—";
+    if (t.status === "CLOSED")
+        return <>{dayTr(t.exit_date)} · {usd(t.exit_price)}<div style={{ color: "var(--text-muted)", fontSize: 12 }}>
+            {(t.exit_reason && (REASON_LABEL[t.exit_reason] || t.exit_reason)) || ""}{t.bars != null ? ` · ${t.bars} seans tutuldu` : ""}</div></>;
+    if (!rule) return "—";
+    let left: string | null = null;
+    if (t.status === "OPEN" && t.bars != null && rule.hold) {
+        if (t.bars < rule.hold) left = `${t.bars}. seans · en geç ${rule.hold - t.bars} seans sonra satılır`;
+        else if (rule.maxHold) left = `${t.bars}. seans · kârda olduğu için tutuluyor (en çok ${rule.maxHold} seans)`;
+    } else if (t.status === "OPEN" && t.bars != null) {
+        left = `${t.bars}. seans · süre sınırı yok`;
+    }
+    return <>{left && <div style={{ fontWeight: 600 }}>{left}</div>}
+        <div style={{ color: "var(--text-muted)", fontSize: 12 }}>{rule.sells}</div></>;
 }
 
 export default function ShadowPage() {
     const [data, setData] = useState<ShadowData | null>(null);
     const [loading, setLoading] = useState(true);
     const [error, setError] = useState("");
-    const [strategy, setStrategy] = useState<"all" | "H5" | "H4" | "H6" | "H6S" | "H6SR" | "MOM" | "GRW" | "GRWA" | "SML" | "THR">("all");
+    const [strategy, setStrategy] = useState<string>("all");
     const [hideSkipped, setHideSkipped] = useState(true);
 
     const load = async () => {
@@ -282,12 +404,18 @@ export default function ShadowPage() {
         if (hideSkipped) list = list.filter(t => t.status !== "SKIPPED");
         return list;
     }, [data, strategy, hideSkipped]);
+    const counts = useMemo(() => {
+        const c: Record<string, number> = {};
+        for (const t of data?.trades || []) c[t.strategy] = (c[t.strategy] ?? 0) + 1;
+        return c;
+    }, [data]);
+    const skippedHidden = useMemo(() => (data?.trades || [])
+        .filter(t => (strategy === "all" || t.strategy === strategy) && t.status === "SKIPPED").length, [data, strategy]);
 
     if (loading) return <div className="card">Gölge sinyaller yükleniyor…</div>;
     if (error) return <div className="card" style={{ color: "var(--danger)" }}>{error}</div>;
     if (!data) return null;
 
-    const ORDER = ["GRW", "GRWA", "THR", "SML", "MOM", "H6S", "H6SR", "H6", "H5", "H4"];
     const strategies = data.report
         ? Object.values(data.report.strategies).sort((a, b) => ORDER.indexOf(a.strategy) - ORDER.indexOf(b.strategy))
         : [];
@@ -300,12 +428,11 @@ export default function ShadowPage() {
                         <Ghost size={22} /> Gölge Sinyaller
                     </h1>
                     <p style={{ color: "var(--text-muted)", margin: "6px 0 0", fontSize: 13, maxWidth: 820 }}>
-                        İki bilgi tabanlı sinyal (H4, H5), VCE varyantları (H6, H6S, H6SR), büyük hisselerde
-                        aylık lider rotasyonu (MOM) ve canlı ürünün kuralı olan büyüyen şirketlerde kırılım (GRW) burada <strong>gerçek para
-                        olmadan</strong> ileriye doğru izleniyor.
-                        Düzeltilmiş geçmiş testlerde (2016–2020 ve 2021–2026) hiçbiri iki dönemde de endeksi geçemedi
-                        (Lab v3 Ek R, S, T ve V); geçerli kanıt yalnız bu ileri testten gelebilir.
-                        Kurallar ve geçme ölçütleri sonuç görülmeden yazıldı; değişmez. Ana ürünün işlemlerine dokunmaz.
+                        Burada 10 kural <strong>gerçek para olmadan</strong> izlenir: her gece her kural kendi şartına uyan hisseyi
+                        bulur ve &quot;alsaydı ne olurdu&quot; diye kendi defterine yazar. Kurallar birbirinin kaydına dokunmaz ve
+                        sonradan değiştirilmez. Geçmiş sınavda hiçbiri iki dönemde de endeksi geçemedi; geçerli kanıt yalnız
+                        buradaki canlı kayıttan gelebilir. Paralı sanal hesaplar (ana kural, sıçrama, eski kurallar) ayrıdır:
+                        Midas Emirleri ve Sanal İşlemler sayfalarında.
                     </p>
                 </div>
                 <button className="btn-secondary" onClick={() => void load()}>
@@ -317,53 +444,22 @@ export default function ShadowPage() {
                 <Info size={18} style={{ color: "var(--accent)", flexShrink: 0, marginTop: 2 }} />
                 <div style={{ fontSize: 13 }}>
                     {data.report
-                        ? <>Canlı başlangıç <strong>{data.report.live_start}</strong> · son veri {data.report.asof}
-                            {data.h4_observation_start && <> · H4 gözlem başlangıcı {data.h4_observation_start} (ilk 30 gün ısınma)</>}
-                            {(() => {
-                                const h6 = (data.last_run?.H6 ?? null) as Record<string, unknown> | null;
-                                if (!h6) return null;
-                                const src = String(h6.universe_source ?? "?");
-                                const bad = src === "static_fallback" || "error" in h6;
-                                return (
-                                    <div style={{ fontSize: 12, marginTop: 4, color: bad ? "var(--danger)" : "var(--text-muted)" }}>
-                                        H6 son koşu: evren {String(h6.universe ?? "—")} hisse (kaynak: {src}) · güncel bar {String(h6.current_bar ?? "—")} ·
-                                        VCE {String(h6.vce ?? "—")} · eklenen {String(h6.added ?? 0)}
-                                        {"error" in h6 && ` · hata: ${String(h6.error)}`}
-                                    </div>
-                                );
-                            })()}
-                            {(() => {
-                                const m = (data.last_run?.MOM ?? null) as Record<string, unknown> | null;
-                                if (!m) return null;
-                                const bad = "error" in m || "deferred" in m;
-                                return (
-                                    <div style={{ fontSize: 12, marginTop: 4, color: bad ? "var(--danger)" : "var(--text-muted)" }}>
-                                        {m.rebalance
-                                            ? <>MOM ay sonu kararı {String(m.rebalance)}: rejim {String(m.regime ?? "—")} · evren {String(m.universe ?? "—")} hisse ·
-                                                uygun {String(m.eligible ?? "—")} · alım {String(m.buys ?? 0)} · satış {String(m.sells ?? 0)}</>
-                                            : <>MOM: bu koşuda karar günü yok (karar yalnız ayın son seansında){m.last_rebalance ? ` · son karar ${String(m.last_rebalance)}` : ""}</>}
-                                        {"deferred" in m && ` · ertelendi: ${String(m.deferred)}`}
-                                        {"error" in m && ` · hata: ${String(m.error)}`}
-                                    </div>
-                                );
-                            })()}
-                            {(() => {
-                                const g = (data.last_run?.GRW ?? null) as Record<string, unknown> | null;
-                                if (!g) return null;
-                                const bad = "error" in g || "deferred" in g;
-                                return (
-                                    <div style={{ fontSize: 12, marginTop: 4, color: bad ? "var(--danger)" : "var(--text-muted)" }}>
-                                        GRW son koşu: aday {String(g.candidates ?? "—")} hisse · VCE {String(g.vce ?? "—")} ·
-                                        havuzda kırılım {String(g.hits ?? 0)}{g.regime ? ` · rejim ${String(g.regime)}` : ""} ·
-                                        alım {String(g.PENDING ?? 0)}
-                                        {"deferred" in g && ` · ertelendi: ${String(g.deferred)}`}
-                                        {"error" in g && ` · hata: ${String(g.error)}`}
-                                    </div>
-                                );
-                            })()}
+                        ? <>Kayıt <strong>{dayTr(data.report.live_start)}</strong> gününden beri tutuluyor · son işlenen seans <strong>{dayTr(data.report.asof)}</strong>
+                            {data.h4_observation_start && <> · içeriden alım kuralının ilk 30 günü ısınma sayılır ({dayTr(data.h4_observation_start)} başlangıç)</>}
+                            <div style={{ fontSize: 12, marginTop: 8, fontWeight: 600 }}>Son koşuda her kural ne buldu?</div>
+                            <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(300px, 1fr))", gap: "2px 16px", marginTop: 2 }}>
+                                {ORDER.map(code => {
+                                    const r = runSummary(code, data.last_run?.[code] as Record<string, unknown> | null | undefined);
+                                    return (
+                                        <div key={code} style={{ fontSize: 12, color: r.bad ? "var(--danger)" : "var(--text-muted)" }}>
+                                            <span style={{ color: r.bad ? "var(--danger)" : "var(--text-primary)" }}>{ruleName(code)}:</span> {r.text}
+                                        </div>
+                                    );
+                                })}
+                            </div>
                             <div style={{ color: "var(--text-muted)", fontSize: 12, marginTop: 4 }}>
-                                Terfi otomatik değildir. “TERFİ ADAYI” yalnız gerçek para tartışmasını açar.
-                                “KALDI” durumunda gölge kapatılır. Geç verilen kararlar (açılıştan sonra) ve ısınma dönemi değerlendirmeye girmez.
+                                Bir kural dört şartı da geçerse &quot;Canlıya aday&quot; olur; bu yalnız gerçek para tartışmasını açar, kendiliğinden canlıya alınmaz.
+                                Alış saatinden sonra yazılan (geç) kararlar ve ısınma dönemi kayıtları değerlendirmeye girmez.
                             </div></>
                         : "Gölge koşusu henüz çalışmadı. İlk koşudan sonra burada veri görünecek."}
                 </div>
@@ -382,60 +478,86 @@ export default function ShadowPage() {
             {data.report?.champion && <ChampionCard c={data.report.champion} h6={data.report.strategies["H6"]} />}
 
             <div className="card">
-                <div style={{ display: "flex", gap: 12, alignItems: "center", flexWrap: "wrap", marginBottom: 12 }}>
-                    <strong>İşlemler</strong>
-                    {(["all", "GRW", "GRWA", "THR", "SML", "MOM", "H6S", "H6SR", "H6", "H5", "H4"] as const).map(s => (
-                        <button key={s} className={strategy === s ? "btn-primary" : "btn-secondary"}
-                            style={{ padding: "4px 10px", fontSize: 12 }} onClick={() => setStrategy(s)}>
-                            {s === "all" ? "Tümü" : s}
+                <strong>İşlemler: hangi kural, hangi hisseyi, ne zaman buldu; ne zaman alır, ne zaman satar</strong>
+                <div style={{ color: "var(--text-muted)", fontSize: 12, margin: "4px 0 10px", lineHeight: 1.55 }}>
+                    Her satır bir kuralın bir hisse için verdiği karardır. <b>Bulundu</b>: sinyalin oluştuğu ABD kapanış günü.{" "}
+                    <b>Alış</b>: kural sinyalin ertesi açılışında alır. <b>Ne zaman satılır</b>: elde ise kuralın satış şartı ve kaçıncı seansta olduğu;
+                    satıldıysa tarihi ve nedeni. <b>Sonuç</b>: masraf sonrası kâr/zarar (elde ise son kapanışa göre).
+                    &quot;Günlük hareket&quot; = hissenin son 14 gündeki ortalama günlük oynaması. Aynı hisse birden çok kuralın defterinde olabilir.
+                </div>
+                <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap", marginBottom: 12 }}>
+                    {(["all", ...ORDER] as const).map(code => (
+                        <button key={code} className={strategy === code ? "btn-primary" : "btn-secondary"}
+                            style={{ padding: "4px 10px", fontSize: 12 }} title={code === "all" ? undefined : RULES[code]?.finds}
+                            onClick={() => setStrategy(code)}>
+                            {code === "all" ? "Tümü" : `${ruleName(code)} (${counts[code] ?? 0})`}
                         </button>
                     ))}
+                </div>
+                <div style={{ display: "flex", gap: 12, alignItems: "center", flexWrap: "wrap", marginBottom: 10 }}>
                     <label style={{ display: "flex", gap: 6, alignItems: "center", fontSize: 12, cursor: "pointer" }}>
                         <input type="checkbox" checked={hideSkipped} onChange={e => setHideSkipped(e.target.checked)} />
-                        Atlananları gizle
+                        Alınmayanları gizle
                     </label>
-                    <span style={{ color: "var(--text-muted)", fontSize: 12 }}>{rows.length} / {data.total_trades}</span>
+                    <span style={{ color: "var(--text-muted)", fontSize: 12 }}>
+                        {rows.length} satır gösteriliyor{hideSkipped && skippedHidden > 0 ? ` · ${skippedHidden} alınmayan karar gizli (kural buldu ama şartı tutmadığı için almadı)` : ""}
+                        {data.total_trades > data.trades.length ? ` · en yeni ${data.trades.length} / ${data.total_trades} kayıt` : ""}
+                    </span>
                 </div>
                 <div style={{ overflowX: "auto" }}>
                     <table className="data-table" style={{ width: "100%", fontSize: 13 }}>
                         <thead>
                             <tr>
-                                <th>Strateji</th><th>Hisse</th><th>Sinyal</th><th>Durum</th><th>Giriş</th>
-                                <th>Stop</th><th>Çıkış / değerleme</th><th>Getiri</th><th>Net</th><th>Endeks</th><th>Not</th>
+                                <th>Kural</th><th>Hisse</th><th>Neden bulundu</th><th>Bulundu</th><th>Alış</th>
+                                <th>Stop</th><th>Ne zaman satılır</th><th>Durum</th><th>Sonuç</th>
                             </tr>
                         </thead>
                         <tbody>
-                            {rows.map(t => (
-                                <tr key={t.id}>
-                                    <td>{t.strategy}</td>
-                                    <td style={{ fontWeight: 600 }}>{t.ticker}</td>
-                                    <td>{t.signal_date}</td>
-                                    <td>{STATUS_LABEL[t.status] || t.status}</td>
-                                    <td>{t.entry_date ? `${t.entry_date} · $${(t.entry_price ?? 0).toFixed(2)}` : "—"}</td>
-                                    <td>{t.stop ? `$${t.stop.toFixed(2)}` : "—"}</td>
-                                    <td>{t.exit_date
-                                        ? `${t.exit_date} · $${(t.exit_price ?? 0).toFixed(2)}`
-                                        : t.mark_date ? `${t.mark_date} · $${(t.mark_price ?? 0).toFixed(2)}` : "—"}</td>
-                                    <td style={{ color: tone(t.ret_pct) }}>{pct(t.ret_pct)}</td>
-                                    <td style={{ color: tone(t.net_pct) }}>{pct(t.net_pct)}</td>
-                                    <td style={{ color: tone(t.iwm_ret) }}>{pct(t.iwm_ret)}</td>
-                                    <td style={{ color: "var(--text-muted)", fontSize: 12 }}>
-                                        {[t.reason && (REASON_LABEL[t.reason] || t.reason),
-                                          t.exit_reason && (REASON_LABEL[t.exit_reason] || t.exit_reason),
-                                          t.late_decision ? "geç karar" : null,
-                                          t.warmup ? "ısınma" : null,
-                                          t.strategy === "H5" && t.key != null ? `sürpriz %${t.key.toFixed(0)}` : null,
-                                          t.strategy === "H4" && t.key != null ? `$${Math.round(t.key / 1000)}K alım` : null,
-                                          t.strategy === "MOM" && t.key != null ? `12 ay skoru %${(t.key * 100).toFixed(0)}` : null,
-                                          t.strategy === "GRW" && t.key != null ? `12 ay getirisi %${(t.key * 100).toFixed(0)}` : null,
-                                        ].filter(Boolean).join(" · ") || "—"}
+                            {rows.map(t => {
+                                const ev = evidence(t);
+                                const flags = [t.late_decision ? "geç karar (sayılmaz)" : null, t.warmup ? "ısınma (sayılmaz)" : null].filter(Boolean).join(" · ");
+                                return (
+                                <tr key={t.id} style={{ verticalAlign: "top" }}>
+                                    <td style={{ whiteSpace: "nowrap" }}>
+                                        <div style={{ fontWeight: 600 }}>{ruleName(t.strategy)}</div>
+                                        <div style={{ color: "var(--text-muted)", fontSize: 11 }}>{t.strategy}</div>
+                                    </td>
+                                    <td style={{ fontWeight: 700 }}>{t.ticker}</td>
+                                    <td style={{ minWidth: 220, maxWidth: 320, fontSize: 12 }}>
+                                        {RULES[t.strategy]?.finds ?? "—"}
+                                        {ev && <div style={{ color: "var(--accent)" }}>{ev}</div>}
                                         {t.reading && <ReadingNote x={t.reading} />}
                                     </td>
+                                    <td style={{ whiteSpace: "nowrap" }}>{dayTr(t.signal_date)}</td>
+                                    <td style={{ whiteSpace: "nowrap" }}>
+                                        {t.status === "SKIPPED" ? <span style={{ color: "var(--text-muted)" }}>alınmadı</span>
+                                            : t.entry_date ? <>{dayTr(t.entry_date)} açılış<div>{usd(t.entry_price)}</div></>
+                                            : <span title="Resmî tatilse alış bir sonraki seansa kayar">{nextWeekday(t.signal_date)} açılışında alınır</span>}
+                                    </td>
+                                    <td>{t.stop ? usd(t.stop) : <span style={{ color: "var(--text-muted)" }}>{t.status === "SKIPPED" ? "—" : t.entry_date ? "stop yok" : "alışta belli olur"}</span>}</td>
+                                    <td style={{ minWidth: 220, maxWidth: 340 }}>{exitCell(t)}</td>
+                                    <td style={{ minWidth: 130 }}>
+                                        {STATUS_LABEL[t.status] || t.status}
+                                        {t.reason && <div style={{ color: "var(--text-muted)", fontSize: 12 }}>{REASON_LABEL[t.reason] || t.reason}</div>}
+                                        {flags && <div style={{ color: "var(--warning, #f59e0b)", fontSize: 12 }}>{flags}</div>}
+                                    </td>
+                                    <td style={{ whiteSpace: "nowrap" }}>
+                                        {t.net_pct == null && t.ret_pct == null ? "—" : <>
+                                            <div style={{ fontWeight: 700, color: tone(t.net_pct ?? t.ret_pct) }}>{pct(t.net_pct ?? t.ret_pct)}</div>
+                                            <div style={{ color: "var(--text-muted)", fontSize: 11 }}>
+                                                {t.status === "OPEN" && t.mark_date ? `${dayTr(t.mark_date)} kapanışı ${usd(t.mark_price)}` : `masrafsız ${pct(t.ret_pct)}`}
+                                            </div>
+                                            {t.iwm_ret != null && <div style={{ color: "var(--text-muted)", fontSize: 11 }}>aynı sürede endeks {pct(t.iwm_ret)}</div>}
+                                        </>}
+                                    </td>
                                 </tr>
-                            ))}
+                                );
+                            })}
                             {rows.length === 0 && (
-                                <tr><td colSpan={11} style={{ color: "var(--text-muted)", textAlign: "center", padding: 18 }}>
-                                    Henüz gölge işlem yok.
+                                <tr><td colSpan={9} style={{ color: "var(--text-muted)", textAlign: "center", padding: 18 }}>
+                                    {skippedHidden > 0
+                                        ? "Bu seçimde alınan işlem yok; kuralın bulup almadığı kararları görmek için “Alınmayanları gizle” işaretini kaldırın."
+                                        : "Bu kural henüz hiçbir hisse bulmadı."}
                                 </td></tr>
                             )}
                         </tbody>

@@ -127,8 +127,8 @@ export default function PerformancePage() {
 
     return (
         <div>
-            <h1 className="page-title gradient-text">Performance Analytics</h1>
-            <p className="page-subtitle">Grafikler ve en iyi/kötü işlem, API’nin son 30 kapanış kaydı içindeki gerçekleşmiş işlemlerle sınırlıdır.</p>
+            <h1 className="page-title gradient-text">Performans</h1>
+            <p className="page-subtitle">Hesap hesap kâr/zarar. Üstteki sekmeden hesabı seçin; grafikler ve en iyi/kötü işlem son 30 satılan işlemle sınırlıdır.</p>
             <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center", marginBottom: 16 }}>
                 {([["GRW", "GRW · Büyüme + kırılım (ana strateji)"], ["THR", "THR · Hacimli sıçrama (ayrı hesap)"], ["LEGACY", "Eski kurallar (kontrol grubu)"], ["H6S", "H6S (eski ana kural)"], ["ALL", "Tümü"]] as const).map(([k, label]) => (
                     <button key={k} className={view === k ? "btn-primary" : "btn-secondary"}
@@ -146,25 +146,25 @@ export default function PerformancePage() {
             {/* KPI grid */}
             <div className="metrics-grid" style={{ marginBottom: 28 }}>
                 <MetricCard
-                    label="NET işlem getirileri toplamı % (maliyet sonrası; portföy getirisi değil)"
+                    label="İşlem getirileri toplamı % (masraf sonrası; hesap getirisi değil)"
                     value={s ? fmtSigned(s.net_total_pnl_pct ?? s.total_pnl_pct) + "%" : "—"}
                     sub={s ? `Ort. net ${(s.net_avg_pnl_pct ?? s.avg_pnl_pct).toFixed(2)}% / işlem · brüt toplam ${fmtSigned(s.total_pnl_pct)}%${costPct != null ? ` · maliyet ${costPct.toFixed(2)}% / işlem` : ""}${feeUsd ? ` + ${feeUsd}$ × emir` : ""}` : undefined}
                     color={s && (s.net_total_pnl_pct ?? s.total_pnl_pct) >= 0 ? "#22c55e" : "#ef4444"}
                     icon={Percent}
                 />
-                <MetricCard label="Net Win Rate" value={s ? `${s.net_win_rate ?? s.win_rate}%` : "—"}
+                <MetricCard label="Kazanan işlem oranı" value={s ? `${s.net_win_rate ?? s.win_rate}%` : "—"}
                     sub={s ? `${s.net_wins ?? s.wins}W / ${s.net_losses ?? s.losses}L net · brüt %${s.win_rate}` : undefined} color="#3b82f6" icon={Target} />
-                <MetricCard label="NET P&L $ (maliyet sonrası)" value={s ? `$${(s.net_total_pnl ?? s.total_pnl).toFixed(2)}` : "—"}
+                <MetricCard label="Net kâr/zarar $ (masraf sonrası)" value={s ? `$${(s.net_total_pnl ?? s.total_pnl).toFixed(2)}` : "—"}
                     sub={s ? `Brüt $${s.total_pnl.toFixed(2)}` : undefined}
                     color={s && (s.net_total_pnl ?? s.total_pnl) >= 0 ? "#22c55e" : "#ef4444"} icon={s && (s.net_total_pnl ?? s.total_pnl) >= 0 ? TrendingUp : TrendingDown} />
-                <MetricCard label="Avg Win (brüt)" value={s ? `$${s.avg_win.toFixed(2)}` : "—"} color="#22c55e" icon={TrendingUp} />
-                <MetricCard label="Closed Trades" value={s ? String(s.closed_trades) : "—"} color="#a855f7" icon={Award} />
-                <MetricCard label="Profit Factor (brüt)" value={String(profitFactor)} color="#f59e0b" />
+                <MetricCard label="Ortalama kazanç (masrafsız)" value={s ? `$${s.avg_win.toFixed(2)}` : "—"} color="#22c55e" icon={TrendingUp} />
+                <MetricCard label="Satılan işlem" value={s ? String(s.closed_trades) : "—"} color="#a855f7" icon={Award} />
+                <MetricCard label="Kazanç / kayıp oranı (masrafsız)" value={String(profitFactor)} color="#f59e0b" />
             </div>
 
             {closed.length === 0 ? (
                 <div className="glass-card" style={{ padding: 60, textAlign: "center", color: "var(--text-muted)" }}>
-                    No closed trades yet — start tracking signals from the Scanner.
+                    Bu hesapta henüz satılan işlem yok. İlk işlem kapandığında sayılar ve grafikler burada görünür.
                 </div>
             ) : (
                 <>
@@ -240,9 +240,9 @@ export default function PerformancePage() {
                             <table className="data-table">
                                 <thead>
                                     <tr>
-                                        <th>Ticker</th><th>Type</th><th>Entry Date</th><th>Close Date</th>
-                                        <th>Entry $</th><th>Exit $</th><th>Net P&amp;L $</th><th>Net P&amp;L %</th>
-                                        <th>Result</th><th>Delete</th>
+                                        <th>Hisse</th><th>Tip</th><th>Alış günü</th><th>Satış günü</th>
+                                        <th>Alış</th><th>Satış</th><th>Net kâr/zarar $</th><th>Net kâr/zarar %</th>
+                                        <th>Neden satıldı</th><th>Sil</th>
                                     </tr>
                                 </thead>
                                 <tbody>

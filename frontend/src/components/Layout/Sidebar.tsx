@@ -19,25 +19,25 @@ interface SidebarProps {
 // Gruplar "Nasıl çalışır?" sayfasındaki sayfa tablosuyla aynı (how-it-works/page.tsx PAGES) — birlikte güncelle.
 const navGroups = [
     { title: "Her gün", items: [
-        { href: "/", label: "Dashboard", icon: LayoutDashboard },
+        { href: "/", label: "Ana Sayfa", icon: LayoutDashboard },
         { href: "/orders", label: "Midas Emirleri", icon: ClipboardList },
-        { href: "/trades", label: "Paper Trades", icon: TrendingUp },
-        { href: "/pending", label: "Pending", icon: Clock },
-        { href: "/performance", label: "Performance", icon: BarChart3 },
+        { href: "/trades", label: "Sanal İşlemler", icon: TrendingUp },
+        { href: "/pending", label: "Bekleyen Alımlar", icon: Clock },
+        { href: "/performance", label: "Performans", icon: BarChart3 },
         { href: "/how-it-works", label: "Nasıl çalışır?", icon: BookOpen },
     ] },
     { title: "İzleme ve araçlar", items: [
         { href: "/shadow", label: "Gölge Sinyaller", icon: Ghost },
-        { href: "/charts", label: "Charts", icon: LineChart },
-        { href: "/chat", label: "AI Chat", icon: MessageSquare },
+        { href: "/charts", label: "Grafikler", icon: LineChart },
+        { href: "/chat", label: "Yapay Zekâ", icon: MessageSquare },
         { href: "/settings", label: "Ayarlar", icon: Settings },
     ] },
     { title: "Eski kurallar (kontrol grubu)", items: [
-        { href: "/scanner", label: "Scanner", icon: Search },
+        { href: "/scanner", label: "Tarayıcı", icon: Search },
         { href: "/scanner/history", label: "Tarama Geçmişi", icon: Clock },
-        { href: "/lookup", label: "Manual Lookup", icon: Zap },
+        { href: "/lookup", label: "Hisse Sorgula", icon: Zap },
         { href: "/edge", label: "Sinyal Karnesi", icon: Target },
-        { href: "/backtest", label: "Backtest", icon: FlaskConical },
+        { href: "/backtest", label: "Geçmiş Test", icon: FlaskConical },
     ] },
 ];
 
@@ -95,7 +95,7 @@ export default function Sidebar({ isOpen = false, onClose, isMobile = false, col
             {/* Live indicator */}
             <div className="sidebar-live-indicator">
                 <span className="live-dot" />
-                {!isCollapsed && <span>Live Market Mode</span>}
+                {!isCollapsed && <span>Sanal hesap · canlı veri</span>}
             </div>
 
             {/* Nav */}
@@ -155,7 +155,7 @@ export default function Sidebar({ isOpen = false, onClose, isMobile = false, col
                         title={isCollapsed ? "Sign Out" : undefined}
                     >
                         <LogOut size={14} />
-                        {!isCollapsed && <span>Sign Out</span>}
+                        {!isCollapsed && <span>Çıkış yap</span>}
                     </button>
                 )}
             </div>
