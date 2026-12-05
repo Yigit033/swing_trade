@@ -78,6 +78,15 @@ const OUTCOME: Record<string, { text: string; color: string }> = {
 };
 
 const WIDE_KIND: Record<string, string> = { SML: "küçük şirket kırılımı", THR: "hacimli sıçrama" };
+
+/** Taramanın bittiği an, Türkiye saatiyle ("tarandı 5 Ara 01:47"). Kayıtta saat yoksa boş. */
+function scanTime(iso?: string): string {
+  const d = iso ? new Date(iso) : null;
+  if (!d || Number.isNaN(d.getTime())) return "";
+  return "tarandı " + d.toLocaleString("tr-TR", {
+    timeZone: "Europe/Istanbul", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit",
+  }) + " (TR)";
+}
 const WIDE_OUTCOME: Record<string, { text: string; color: string }> = {
   ADDED: { text: "sıçrama hesabına alındı", color: "var(--green)" },
   NOT_BULL: { text: "büyüme tutuyor · piyasa şartı yok → alınmadı", color: "var(--yellow)" },
@@ -123,12 +132,15 @@ function GrwScanCard({ regime }: { regime: RegimeData }) {
         <div style={{ overflowX: "auto" }}>
           <table className="data-table" style={{ fontSize: "0.78rem", width: "100%" }}>
             <thead>
-              <tr><th>Seans</th><th>Taranan</th><th>Kırılım</th><th>Hisseler</th><th>Ana kural dışı (sıçrama hesabı + izleme)</th></tr>
+              <tr><th>Seans (ABD kapanış günü) · tarama saati</th><th>Taranan</th><th>Kırılım</th><th>Hisseler</th><th>Ana kural dışı (sıçrama hesabı + izleme)</th></tr>
             </thead>
             <tbody>
               {scans.map((s: GrwScan) => (
                 <tr key={s.asof}>
-                  <td style={{ whiteSpace: "nowrap" }}>{s.asof}</td>
+                  <td style={{ whiteSpace: "nowrap" }}>
+                    {s.asof}
+                    <div style={{ fontSize: "0.7rem", color: "var(--text-muted)" }}>{scanTime(s.finished_at)}</div>
+                  </td>
                   <td>{s.candidates ?? "—"}</td>
                   <td>{s.error ? "—" : (s.hits ?? 0)}</td>
                   <td>
@@ -164,6 +176,7 @@ function GrwScanCard({ regime }: { regime: RegimeData }) {
         </div>
       )}
       <div style={{ fontSize: "0.72rem", color: "var(--text-muted)", marginTop: 10, lineHeight: 1.5 }}>
+        <b>Tarama saati:</b> her ABD işlem günü kapanıştan yaklaşık 45 dakika sonra kendiliğinden çalışır (Türkiye saatiyle kışın 00:45, yazın 23:45; takılırsa bir saat sonra yeniden denenir).{" "}
         Kural seçicidir: her gece ~100–400 büyük hisse taranır, sıkışmadan sonra hacimli kırılım veren genelde 0–3 tanedir.
         Geçmişte yükseliş aylarında ayda ortalama ~6–10 sinyal çıktı, nakit sınırıyla ~4–6&apos;sı alındı. Düşüş dönemlerinde haftalarca alım olmaması kuralın kendisidir, arıza değildir.
         {" "}<b>Ana kural dışı</b> sütunu, ana kuralın bakmadığı iki türü gösterir: 1 milyar $ altı şirketlerde aynı kırılım ve sıkışma olmadan

@@ -1,418 +1,176 @@
 import type { Metadata } from "next";
 import type { ReactNode } from "react";
 import Link from "next/link";
-import { ArrowDown, BookOpen, Lightbulb, GitBranch, AlertCircle } from "lucide-react";
+import { BookOpen } from "lucide-react";
 
 export const metadata: Metadata = {
     title: "Nasıl çalışır? | Swing Trade",
-    description: "Small-cap scanner akışı, paper trade ve ayarlarda iyileştirme rehberi.",
+    description: "Ürün bugün ne yapıyor: gece taraması, üç sanal hesap, hisse bulma adımları ve hangi sayfa ne işe yarar.",
 };
 
-/** Ayarlar sayfasındaki bölüm `id` ile aynı (settings/page.tsx). */
-function SettingsSectionLink({
-    id,
-    children,
-}: {
-    id: string;
-    children: ReactNode;
-}) {
+/* Bu sayfa ürünün BUGÜNKÜ halini anlatır. Bir kural ya da sayfa değişince burası da güncellenmeli:
+   kurallar → swing_trader/shadow/rules.py (PARAMS_GRW / PARAMS_THR), gece akışı → api/auto_scan.py,
+   menü → components/Layout/Sidebar.tsx. */
+
+const NIGHT: [string, string][] = [
+    ["Kışın 00:45 · yazın 23:45 (TR)", "ABD kapanışından ~45 dakika sonra tetik gelir. Takılırsa bir saat sonra ve gece boyunca yeniden denenir."],
+    ["1. adım", "Bir gün önce verilen alım kararları o günün açılış fiyatıyla açılır."],
+    ["2. adım", "Açık pozisyonlar kontrol edilir: stop oldu mu, satış şartı geldi mi."],
+    ["3. adım", "Tarama: önce eski kurallar, sonra ana kural, sonra sıçrama hesabı. Sonuç ana sayfadaki “Ana kural ne buldu?” kartına tarama saatiyle yazılır."],
+    ["Sabaha kadar", "Gölge kayıtlar güncellenir (işlem açmaz, yalnız izler)."],
+    ["Ertesi gün", "Midas Emirleri sayfasında “bugün ne alınır, ne satılır” listesi hazırdır."],
+];
+
+const ACCOUNTS: [string, string, string, string][] = [
+    [
+        "Ana kural (GRW)",
+        "Büyük ve likit şirket (piyasa değeri en az 1 milyar $, fiyat en az 10 $). Bir süre sıkıştıktan sonra, ortalamanın en az 1.5 katı hacimle 20 günlük zirvesini kırmış. Son çeyrek satışı bir yıl öncesine göre en az %25 büyümüş, net sonucu da iyileşmiş.",
+        "Yalnız piyasa yükselişteyken: SPY son 5 kapanışın en az 4’ünde 50 ve 200 günlük ortalamasının üstünde.",
+        "Stop: kırılım gününün en düşüğü (alıştan en çok %8 aşağıda). Stop olmazsa: kapanış 50 günlük ortalamanın altına inince ertesi açılışta.",
+    ],
+    [
+        "Sıçrama hesabı (THR)",
+        "Piyasa değeri en az 300 milyon $. Tek günde en az %10 yükselmiş, hacim ortalamanın en az 3 katı, 20 günlük zirvenin üstünde kapanmış. Aynı büyüme şartı.",
+        "Ana kuralla aynı (yalnız yükselişte).",
+        "Ana kuralla aynı.",
+    ],
+    [
+        "Eski kurallar (kontrol grubu)",
+        "Scanner sayfasındaki kalite puanı eşiği geçen küçük ve orta şirket sinyalleri. Ana kuralla kıyas için tutuluyor; Ayarlar’dan kapatılabilir.",
+        "Yükselişte alır; temkinli piyasada sınırlı sayıda pozisyon (varsayılan 1); düşüşte almaz.",
+        "Stop, iki kâr hedefi, iz süren stop ve süre sınırı.",
+    ],
+];
+
+const FIND: [string, string][] = [
+    ["Ön eleme (Finviz)", "O gün yükselen, 20 günlük yeni zirve yapan ve 50 günlük ortalamasının üstündeki hisseler. Genelde 100–400 hisse."],
+    ["Kırılım", "Fiyat geçmişi indirilir: sıkışma var mı, kırılım günü yeşil mi, hacim yeterli mi. Genelde 0–10 hisse kalır."],
+    ["Büyüklük", "Yeterince büyük ve likit mi. Küçük kalanlar “küçük şirket kırılımı” olarak yalnız izlenir."],
+    ["Büyüme (SEC bilançosu)", "Satış en az %25 büyümüş ve net sonuç iyileşmiş mi. Tutmuyorsa “büyüme şartı yok”."],
+    ["Piyasa", "Piyasa yükselişte mi. Değilse “piyasa şartı yok → alınmadı”."],
+    ["Sıra ve boyut", "Birden çok aday varsa son 12 ayda en çok yükselen önce. İşlem başına hesabın %1’i riske edilir (art arda 2 zarardan sonra %0.5); tek pozisyon hesabın en çok %25’i."],
+];
+
+const PAGES: [string, [string, string, string][]][] = [
+    ["Her gün baktıkların", [
+        ["/", "Ana sayfa", "Piyasa durumu, gece taramasının bulduğu hisseler ve tarama saati, açık pozisyonlar."],
+        ["/orders", "Midas Emirleri", "Bugün Midas’ta ne alınır, ne satılır, stop nereye konur. Ana kural ve sıçrama hesabı ayrı bloklarda."],
+        ["/trades", "Paper Trades", "Üç sanal hesabın bütün işlemleri (açık ve kapanmış)."],
+        ["/pending", "Pending", "Kararı verilmiş, ertesi açılışı bekleyen alımlar."],
+        ["/performance", "Performance", "Hesapların kâr/zararı, sekme sekme: ana kural, sıçrama, eski kurallar."],
+    ]],
+    ["İzleme ve araçlar", [
+        ["/shadow", "Gölge Sinyaller", "İşlem açmadan kâğıt üstünde izlenen 10 kural. Ana kuralın piyasa şartsız hali, küçük şirket kırılımı ve geçmiş sınavda kalan eski fikirler burada."],
+        ["/charts", "Charts", "Tek bir hissenin grafiği."],
+        ["/chat", "AI Chat", "Yapay zekâ ile haftalık performans özeti ve sinyal testi. Karar vermez."],
+        ["/settings", "Ayarlar", "Otomatik tarama açık/kapalı ve eski kuralların ayarları. Ana kuralın ve sıçrama hesabının ayarı yoktur; kuralları sabittir."],
+    ]],
+    ["Eski kurallar (kontrol grubu)", [
+        ["/scanner", "Scanner", "Eski kurallarla elle tarama (kalite puanı)."],
+        ["/scanner/history", "Tarama Geçmişi", "Eski kuralların geçmiş taramaları."],
+        ["/lookup", "Manual Lookup", "Tek bir hisseyi eski kuralların puanıyla incele."],
+        ["/edge", "Sinyal Karnesi", "Eski kuralların sinyalleri sonradan ne yaptı."],
+        ["/backtest", "Backtest", "Eski kuralların geçmiş testi. Ana kuralın testi burada değil; laboratuvar dosyalarında."],
+    ]],
+];
+
+const cell = { padding: "8px 10px", verticalAlign: "top" as const, borderBottom: "1px solid var(--border)" };
+
+function Section({ title, note, children }: { title: string; note?: string; children: ReactNode }) {
     return (
-        <Link href={`/settings#${id}`} style={{ color: "var(--accent)", fontWeight: 600 }}>
-            {children}
-        </Link>
+        <section style={{ marginBottom: 30 }}>
+            <h2 style={{ margin: "0 0 6px", fontSize: "1.05rem", fontWeight: 800 }}>{title}</h2>
+            {note && <p style={{ margin: "0 0 10px", fontSize: "0.8rem", color: "var(--text-muted)", lineHeight: 1.6 }}>{note}</p>}
+            <div className="glass-card" style={{ padding: "8px 12px", overflowX: "auto" }}>{children}</div>
+        </section>
     );
 }
 
-function ArrowDivider() {
+function Table({ head, rows }: { head: string[]; rows: ReactNode[][] }) {
     return (
-        <div
-            aria-hidden
-            style={{
-                display: "flex",
-                justifyContent: "center",
-                padding: "6px 0",
-                color: "var(--accent)",
-                opacity: 0.85,
-            }}
-        >
-            <ArrowDown size={22} strokeWidth={2.5} />
-        </div>
-    );
-}
-
-function PipelineStep({
-    n,
-    title,
-    children,
-}: {
-    n: number;
-    title: string;
-    children: ReactNode;
-}) {
-    return (
-        <div className="glass-card" style={{ padding: "16px 20px" }}>
-            <div style={{ display: "flex", alignItems: "flex-start", gap: 14 }}>
-                <div
-                    style={{
-                        flexShrink: 0,
-                        width: 32,
-                        height: 32,
-                        borderRadius: 10,
-                        background: "linear-gradient(135deg, rgba(59,130,246,0.35), rgba(139,92,246,0.25))",
-                        border: "1px solid rgba(59,130,246,0.35)",
-                        display: "flex",
-                        alignItems: "center",
-                        justifyContent: "center",
-                        fontWeight: 800,
-                        fontSize: "0.85rem",
-                        color: "var(--text-primary)",
-                    }}
-                >
-                    {n}
-                </div>
-                <div style={{ flex: 1, minWidth: 0 }}>
-                    <h3 style={{ margin: "0 0 8px", fontSize: "0.95rem", fontWeight: 700, color: "var(--text-primary)" }}>
-                        {title}
-                    </h3>
-                    <div style={{ fontSize: "0.82rem", lineHeight: 1.65, color: "var(--text-secondary)" }}>{children}</div>
-                </div>
-            </div>
-        </div>
-    );
-}
-
-function PlaybookCard({
-    title,
-    symptom,
-    focus,
-    children,
-}: {
-    title: string;
-    symptom: string;
-    focus: string;
-    children: ReactNode;
-}) {
-    return (
-        <div className="glass-card" style={{ padding: "18px 20px", borderLeft: "3px solid var(--yellow)" }}>
-            <div style={{ fontWeight: 800, fontSize: "0.88rem", color: "var(--text-primary)", marginBottom: 6 }}>{title}</div>
-            <p style={{ margin: "0 0 10px", fontSize: "0.78rem", color: "var(--text-muted)", fontStyle: "italic" }}>{symptom}</p>
-            <p style={{ margin: "0 0 12px", fontSize: "0.82rem", color: "var(--text-secondary)", lineHeight: 1.55 }}>
-                <strong style={{ color: "var(--accent)" }}>Pipeline odağı:</strong> {focus}
-            </p>
-            <div style={{ fontSize: "0.8rem", color: "var(--text-secondary)", lineHeight: 1.65 }}>{children}</div>
-        </div>
+        <table style={{ width: "100%", borderCollapse: "collapse", fontSize: "0.8rem", lineHeight: 1.55, color: "var(--text-secondary)" }}>
+            <thead>
+                <tr>
+                    {head.map((h) => (
+                        <th key={h} style={{ ...cell, textAlign: "left", fontSize: "0.7rem", letterSpacing: "0.05em", textTransform: "uppercase", color: "var(--text-muted)" }}>{h}</th>
+                    ))}
+                </tr>
+            </thead>
+            <tbody>
+                {rows.map((r, i) => (
+                    <tr key={i}>
+                        {r.map((c, j) => (
+                            <td key={j} style={{ ...cell, ...(j === 0 ? { color: "var(--text-primary)", fontWeight: 600, whiteSpace: "nowrap" } : {}) }}>{c}</td>
+                        ))}
+                    </tr>
+                ))}
+            </tbody>
+        </table>
     );
 }
 
 export default function HowItWorksPage() {
     return (
-        <div style={{ maxWidth: 820, margin: "0 auto", padding: "24px 18px 48px" }}>
-            <header style={{ marginBottom: 28 }}>
+        <div style={{ maxWidth: 980, margin: "0 auto", padding: "24px 18px 48px" }}>
+            <header style={{ marginBottom: 26 }}>
                 <div style={{ display: "flex", alignItems: "center", gap: 12, marginBottom: 10 }}>
-                    <div
-                        style={{
-                            width: 44,
-                            height: 44,
-                            borderRadius: 12,
-                            background: "linear-gradient(135deg, rgba(59,130,246,0.2), rgba(139,92,246,0.15))",
-                            border: "1px solid var(--border)",
-                            display: "flex",
-                            alignItems: "center",
-                            justifyContent: "center",
-                        }}
-                    >
+                    <div style={{ width: 44, height: 44, borderRadius: 12, border: "1px solid var(--border)", display: "flex", alignItems: "center", justifyContent: "center" }}>
                         <BookOpen size={22} color="var(--accent)" />
                     </div>
                     <div>
                         <h1 style={{ margin: 0, fontSize: "1.55rem", fontWeight: 800, letterSpacing: "-0.02em" }}>Nasıl çalışır?</h1>
                         <p style={{ margin: "4px 0 0", fontSize: "0.8rem", color: "var(--text-muted)" }}>
-                            Small-cap scanner’dan paper trade’e kadar akış ve kötü sonuçta ayar rehberi
+                            Ürün bugün ne yapıyor, hisseyi nasıl buluyor, hangi sayfa ne işe yarıyor.
                         </p>
                     </div>
                 </div>
-                <p style={{ fontSize: "0.84rem", lineHeight: 1.65, color: "var(--text-secondary)", margin: 0 }}>
-                    Bu sayfa, uygulamanın <strong style={{ color: "var(--text-primary)" }}>canlı small-cap tarama</strong> hattını özetler.
-                    Backtest aynı motoru tarihsel veriyle simüle eder;{" "}
-                    <Link href="/lookup" style={{ color: "var(--accent)" }}>
-                        Manual Lookup
-                    </Link>{" "}
-                    ve{" "}
-                    <Link href="/pending" style={{ color: "var(--accent)" }}>
-                        Pending
-                    </Link>{" "}
-                    ekranları ayrı giriş noktalarıdır.
+                <p style={{ fontSize: "0.85rem", lineHeight: 1.65, color: "var(--text-secondary)", margin: 0 }}>
+                    Ürün her gece kendiliğinden tarar, üç sanal hesapta alım satım yapar ve ertesi gün için Midas emir listesini hazırlar.
+                    Gerçek emir vermez; Midas’taki işlemi sen yaparsın.
                 </p>
             </header>
 
-            {/* Pipeline */}
-            <section style={{ marginBottom: 40 }}>
-                <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 16 }}>
-                    <GitBranch size={18} color="var(--purple)" />
-                    <h2 style={{ margin: 0, fontSize: "1.05rem", fontWeight: 800 }}>Scanner → Track pipeline</h2>
-                </div>
-                <p style={{ fontSize: "0.8rem", color: "var(--text-muted)", margin: "0 0 18px", lineHeight: 1.55 }}>
-                    <Link href="/scanner" style={{ color: "var(--accent)" }}>
-                        Scanner
-                    </Link>{" "}
-                    sayfasında <strong>Scan</strong> ile başlar; sonuç kartlarında <strong>Track</strong> ile paper trade listesine eklenir.
-                </p>
+            <Section title="1. Her gece ne olur?" note="Hiçbir şeye basman gerekmez. Sıra her gece aynıdır.">
+                <Table head={["Ne zaman", "Ne olur"]} rows={NIGHT} />
+            </Section>
 
-                <div style={{ display: "flex", flexDirection: "column", gap: 0 }}>
-                    <PipelineStep n={1} title="Scan ve parametreler">
-                        Tarayıcı, seçtiğin <code style={{ fontSize: "0.76rem", background: "rgba(255,255,255,0.06)", padding: "2px 6px", borderRadius: 4 }}>min_quality</code>,{" "}
-                        <code style={{ fontSize: "0.76rem", background: "rgba(255,255,255,0.06)", padding: "2px 6px", borderRadius: 4 }}>top_n</code>,{" "}
-                        <code style={{ fontSize: "0.76rem", background: "rgba(255,255,255,0.06)", padding: "2px 6px", borderRadius: 4 }}>portfolio_value</code> ile arka plan tarama
-                        işini başlatır. Sayfayı değiştirsen bile işlem sürer; durum periyodik olarak sunucudan okunur.
-                    </PipelineStep>
-                    <ArrowDivider />
-                    <PipelineStep n={2} title="API: job kuyruğu">
-                        Sunucu hemen bir <strong>job_id</strong> döner; tarama ayrı bir iş parçacığında çalışır. Aynı anda ikinci bir tarama
-                        istenirse mevcut işe bağlanma veya çakışma yanıtı dönebilir.
-                    </PipelineStep>
-                    <ArrowDivider />
-                    <PipelineStep n={3} title="Universe (hisse listesi)">
-                        Motor, ayarlardaki kurallara göre small-cap evrenini oluşturur (Finviz veya statik liste, ticker üst sınırı, önbellek süresi).
-                    </PipelineStep>
-                    <ArrowDivider />
-                    <PipelineStep n={4} title="Fiyat verisi">
-                        Her ticker için yakın geçmiş OHLCV çekilir; yeterli barı olmayan semboller atlanır.
-                    </PipelineStep>
-                    <ArrowDivider />
-                    <PipelineStep n={5} title="Piyasa rejimi (bir kez)">
-                        Tüm hisseler için ortak <strong>BULL / BEAR / CAUTION</strong> rejimi ve skor çarpanı hesaplanır; sonuçlar kalıcı depoya da yazılabilir.
-                    </PipelineStep>
-                    <ArrowDivider />
-                    <PipelineStep n={6} title="Hisse başına motor (scan_stock)">
-                        <ul style={{ margin: "8px 0 0", paddingLeft: 18 }}>
-                            <li><strong>Filtreler</strong> — float, ATR%, kazanç penceresi vb.</li>
-                            <li><strong>Tetikleyiciler</strong> — hacim patlaması, kırılım vb.</li>
-                            <li><strong>Swing hazır</strong> — örn. 5g momentum ve MA20 üstü; geçmezse sinyal üretilmez.</li>
-                            <li><strong>Canlı modda</strong> — sektör RS, kısa pozisyon / insider / haber gibi katalizörler.</li>
-                            <li><strong>Swing tipi</strong> (A/B/C/S), sert RSI ve geç-giriş kapıları.</li>
-                            <li><strong>Kalite skoru</strong> ve <strong>risk</strong> — stop, hedefler, pozisyon büyüklüğü, tutma aralığı.</li>
-                            <li><strong>Anlatı</strong> — teknik özet metin (LLM), backtest modunda kapalıdır.</li>
-                        </ul>
-                    </PipelineStep>
-                    <ArrowDivider />
-                    <PipelineStep n={7} title="Rejim çarpanı ve sıralama">
-                        Gösterilen skor rejim çarpanıyla düşürülebilir; <strong>orijinal skor</strong> ayrı saklanır. Adaylar kaliteye göre sıralanır.
-                    </PipelineStep>
-                    <ArrowDivider />
-                    <PipelineStep n={8} title="API son filtresi">
-                        İstekteki eşiklere ve rejime göre <strong>etkili min kalite</strong> ve <strong>etkili top_n</strong> uygulanır; liste kesilir.
-                    </PipelineStep>
-                    <ArrowDivider />
-                    <PipelineStep n={9} title="Sonuç ekranı ve Track">
-                        Tamamlanınca sinyaller tarayıcıda gösterilir; isteğe bağlı <strong>otomatik Track</strong> eşiği açıksa uygun kartlar paper trade’e eklenir.
-                        Elle <strong>Track</strong> aynı API ile <Link href="/trades" style={{ color: "var(--accent)" }}>Paper Trades</Link>’e kayıt açar (mükerrer güvenli).
-                    </PipelineStep>
-                </div>
-            </section>
+            <Section title="2. Üç sanal hesap" note="Her biri ayrı 10.000 $ ile başlar ve birbirinin parasına dokunmaz.">
+                <Table head={["Hesap", "Ne alır", "Ne zaman alır", "Ne zaman satar"]} rows={ACCOUNTS} />
+            </Section>
 
-            {/* Other flows */}
-            <section style={{ marginBottom: 40 }}>
-                <h2 style={{ margin: "0 0 12px", fontSize: "1.05rem", fontWeight: 800 }}>Diğer akışlar (kısa)</h2>
-                <div className="glass-card" style={{ padding: "16px 20px", fontSize: "0.82rem", lineHeight: 1.65, color: "var(--text-secondary)" }}>
-                    <ul style={{ margin: 0, paddingLeft: 18 }}>
-                        <li style={{ marginBottom: 8 }}>
-                            <Link href="/lookup" style={{ color: "var(--accent)", fontWeight: 600 }}>Manual Lookup</Link> — Belirttiğin semboller için analiz; evren taraması değil.
-                        </li>
-                        <li style={{ marginBottom: 8 }}>
-                            <Link href="/pending" style={{ color: "var(--accent)", fontWeight: 600 }}>Pending</Link> — Giriş onayı bekleyen işlemler (scanner akışına bağlı alt süreç).
-                        </li>
-                        <li>
-                            <Link href="/backtest" style={{ color: "var(--accent)", fontWeight: 600 }}>Backtest</Link> — Canlı ürünün kendi fonksiyonlarını (tarama, seçim, t+1 açılış onayı, çıkış) geçmişte günü gününe yürütür. Fark: bugünkü evren geçmişe uygulanır (iyimser) ve maliyet olarak slippage düşülür.
-                        </li>
-                    </ul>
-                </div>
-            </section>
+            <Section title="3. Ana kural bir hisseyi nasıl bulur?" note="Her adım bir öncekinden kalanları eler. Ana sayfadaki kart bu elemenin sonucunu gösterir.">
+                <Table head={["Adım", "Ne bakılır"]} rows={FIND.map(([a, b], i) => [`${i + 1}. ${a}`, b])} />
+            </Section>
 
-            {/* Tuning playbook */}
-            <section style={{ marginBottom: 24 }}>
-                <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 12 }}>
-                    <Lightbulb size={18} color="var(--yellow)" />
-                    <h2 style={{ margin: 0, fontSize: "1.05rem", fontWeight: 800 }}>Performans kötüyse nereye bakmalı?</h2>
-                </div>
-
-                <div
-                    className="glass-card"
-                    style={{
-                        padding: "14px 18px",
-                        marginBottom: 18,
-                        display: "flex",
-                        gap: 12,
-                        alignItems: "flex-start",
-                        borderLeft: "3px solid var(--accent)",
-                    }}
-                >
-                    <AlertCircle size={20} style={{ flexShrink: 0, color: "var(--accent)", marginTop: 2 }} />
-                    <div style={{ fontSize: "0.8rem", lineHeight: 1.6, color: "var(--text-secondary)" }}>
-                        <strong style={{ color: "var(--text-primary)" }}>10–15 paper trade</strong> küçük bir örneklem; eğilim okumak için faydalıdır ama istatistiksel olarak gürültülüdür.
-                        Mümkünse aynı dönemde{" "}
-                        <Link href="/backtest" style={{ color: "var(--accent)" }}>backtest</Link> çıktısıyla karşılaştır; ikisi aynı yönü gösteriyorsa ayar değişikliği daha güvenilir.
-                        Aşırı ince ayar tek veri setinde <strong>overfitting</strong> riskini artırır.
+            <Section title="4. Hangi sayfa ne işe yarar?">
+                {PAGES.map(([group, rows]) => (
+                    <div key={group} style={{ marginBottom: 8 }}>
+                        <div style={{ padding: "10px 10px 2px", fontSize: "0.78rem", fontWeight: 800, color: "var(--accent)" }}>{group}</div>
+                        <Table
+                            head={["Sayfa", "Ne işe yarar"]}
+                            rows={rows.map(([href, label, what]) => [
+                                <Link key={href} href={href} style={{ color: "var(--accent)" }}>{label}</Link>,
+                                what,
+                            ])}
+                        />
                     </div>
-                </div>
+                ))}
+            </Section>
 
-                <p style={{ fontSize: "0.8rem", color: "var(--text-muted)", margin: "0 0 16px", lineHeight: 1.55 }}>
-                    Aşağıdaki satırlar <strong>Ayarlar</strong> sayfasındaki bölüm başlıklarına doğrudan gider (#anchor). Özet kutu:{" "}
-                    <Link href="/settings#settings-ayar-rehberi-giris" style={{ color: "var(--accent)", fontWeight: 600 }}>
-                        Zarar ediyorsanız — hangi ayar neyi etkiler?
-                    </Link>
+            <Section title="5. Geçmiş test ne dedi?" note="Kurallar iki ayrı dönemde, 10.000 $ ile sınandı. Parantez içi en büyük düşüştür.">
+                <Table
+                    head={["", "2016–2020", "2021–2026"]}
+                    rows={[
+                        ["Ana kural", "+%36 (−%21)", "+%64 (−%23)"],
+                        ["Sıçrama hesabı (tek başına)", "+%12 (−%17)", "+%66 (−%17)"],
+                        ["Endeks (SPY) al-tut", "+%102", "+%99"],
+                    ]}
+                />
+                <p style={{ margin: "10px 10px 6px", fontSize: "0.8rem", lineHeight: 1.6, color: "var(--text-secondary)" }}>
+                    Hiçbir kural endeksi geçmedi. İki hesabın kârı da dönem başına yaklaşık 5 büyük işlemden geldi; onlar olmadan sonuç ekside.
+                    Gerçek kanıt canlı işlemlerden gelecek: ana sayfadaki “Kural testteki gibi davranıyor mu?” kartı 20 kapanmış işlemden sonra kıyaslamaya başlar.
                 </p>
-
-                <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
-                    <PlaybookCard
-                        title="Çok az sinyal veya liste boş"
-                        symptom="Tarama sürekli boş veya çok az kart dönüyor."
-                        focus="Evren genişliği, veri eksikliği, motor içi filtreler ve son API eşiği."
-                    >
-                        <ul style={{ margin: 0, paddingLeft: 18 }}>
-                            <li style={{ marginBottom: 8 }}>
-                                <SettingsSectionLink id="settings-section-finviz-evren">Finviz evren taraması (~N hisse)</SettingsSectionLink> — tarama tavanı, Finviz açık/kapalı,
-                                önbellek, sıralama ve chase cezası.
-                            </li>
-                            <li style={{ marginBottom: 8 }}>
-                                <SettingsSectionLink id="settings-section-evren-filtreleri">Evren filtreleri</SettingsSectionLink> — bar verisiyle elenen mcap/hacim/fiyat/float.
-                            </li>
-                            <li style={{ marginBottom: 8 }}>
-                                <SettingsSectionLink id="settings-section-sinyal-filtresi">Sinyal filtresi</SettingsSectionLink> — max RSI, volume surge, min ATR%.
-                            </li>
-                            <li style={{ marginBottom: 8 }}>
-                                <SettingsSectionLink id="settings-section-rejim-min-kalite">Rejim (min kalite / top N tavanı)</SettingsSectionLink> — BEAR/CAUTION’da liste kısabilir.
-                            </li>
-                            <li style={{ marginBottom: 0 }}>
-                                <Link href="/scanner" style={{ color: "var(--accent)", fontWeight: 600 }}>Scanner</Link> ekranındaki{" "}
-                                <code style={{ fontSize: "0.76rem" }}>min_quality</code> / <code style={{ fontSize: "0.76rem" }}>top_n</code>{" "}
-                                istek parametreleri (JSON dosyasında değil).
-                            </li>
-                        </ul>
-                    </PlaybookCard>
-                    <PlaybookCard
-                        title="Sık stop, kısa sürede zarar"
-                        symptom="Paper trade’lerde çoğu işlem stop ile kapanıyor."
-                        focus="Giriş kalitesi mi dar stop mu — ikisini ayırarak bak."
-                    >
-                        <ul style={{ margin: 0, paddingLeft: 18 }}>
-                            <li style={{ marginBottom: 8 }}>
-                                Giriş: <SettingsSectionLink id="settings-section-sinyal-filtresi">Sinyal filtresi</SettingsSectionLink>,{" "}
-                                <SettingsSectionLink id="settings-section-swing-hazirlik">Swing hazırlık / aşırı uzama (sinyal)</SettingsSectionLink>.
-                            </li>
-                            <li style={{ marginBottom: 8 }}>
-                                <SettingsSectionLink id="settings-section-risk-yonetimi">Risk yönetimi</SettingsSectionLink> — stop ATR, min/max stop %, tip bazlı tavanlar.
-                            </li>
-                            <li style={{ marginBottom: 8 }}>
-                                <SettingsSectionLink id="settings-section-hedefler-atr">Hedefler (ATR + tavan %)</SettingsSectionLink> — T1/T2 mesafeleri; stop ile birlikte R:R hissi verir.
-                            </li>
-                            <li style={{ marginBottom: 8 }}>
-                                <SettingsSectionLink id="settings-section-backtest-giris-yurutme">Backtest / giriş yürütme</SettingsSectionLink> — gap limitleri, max kayıp/işlem, gap risk bütçesi.
-                            </li>
-                            <li style={{ marginBottom: 0 }}>
-                                Simülasyonda çıkış <strong>ayarlanamaz</strong> — 2026-08-05'te canlı
-                                çıkışla (chandelier trail) birebir eşitlendi. Backtest'in ayrı
-                                parametreleri olması, sonuçların canlıda kullanılmayan bir stratejiyi
-                                göstermesine yol açıyordu.
-                            </li>
-                        </ul>
-                    </PlaybookCard>
-                    <PlaybookCard
-                        title="İşlemler hep ters dönüyor (whipsaw)"
-                        symptom="Giriş sonrası hemen ters hareket, düşük kazanma oranı."
-                        focus="Erken / geç giriş ve trend uyumu."
-                    >
-                        <ul style={{ margin: 0, paddingLeft: 18 }}>
-                            <li style={{ marginBottom: 8 }}>
-                                <SettingsSectionLink id="settings-section-swing-hazirlik">Swing hazırlık / aşırı uzama (sinyal)</SettingsSectionLink> — MA20 ve 5g aşırı uzama.
-                            </li>
-                            <li style={{ marginBottom: 8 }}>
-                                <SettingsSectionLink id="settings-section-backtest-giris-ema-gap">Backtest giriş (EMA / gap)</SettingsSectionLink> — trend EMA hizalama, Tip C açılış oranı.
-                            </li>
-                            <li style={{ marginBottom: 8 }}>
-                                <SettingsSectionLink id="settings-section-skorlama">Skorlama ayarları</SettingsSectionLink> —{" "}
-                                <SettingsSectionLink id="settings-details-skorlama-kademe-tablolari">Kademe tabloları</SettingsSectionLink>,{" "}
-                                <SettingsSectionLink id="settings-details-skorlama-momentum-ham">Momentum ve risk — ham alt puanlar</SettingsSectionLink>, bonus/ceza ızgarası (aynı blokta).
-                            </li>
-                            <li style={{ marginBottom: 0 }}>
-                                Tip karışıklığı:{" "}
-                                <SettingsSectionLink id="settings-section-swing-siniflandirma-gelismis">Swing sınıflandırma (S / C / B / A) — gelişmiş</SettingsSectionLink>.
-                            </li>
-                        </ul>
-                    </PlaybookCard>
-                    <PlaybookCard
-                        title="Ayı veya CAUTION’da batma"
-                        symptom="Sadece zayıf piyasa günlerinde veya rejim uyarısı varken kötü sonuç."
-                        focus="Rejim çarpanı ve rejime özel kalite tabanları."
-                    >
-                        <ul style={{ margin: 0, paddingLeft: 18 }}>
-                            <li style={{ marginBottom: 8 }}>
-                                <SettingsSectionLink id="settings-section-rejim-min-kalite">Rejim (min kalite / top N tavanı)</SettingsSectionLink> — BULL/BEAR/CAUTION tabanları.
-                            </li>
-                            <li style={{ marginBottom: 8 }}>
-                                <SettingsSectionLink id="settings-section-backtest-tip-kalitesi">Backtest tip kalitesi (BEAR / CAUTION tabanları)</SettingsSectionLink> — tip C/A/B için ayı ve CAUTION zeminleri.
-                            </li>
-                            <li style={{ marginBottom: 8 }}>
-                                <SettingsSectionLink id="settings-section-risk-hedefleri-rejim">Risk hedefleri (rejim / kalite)</SettingsSectionLink> — CAUTION/BEAR T2 çarpanları ve R:R zeminleri.
-                            </li>
-                            <li style={{ marginBottom: 0 }}>
-                                Scanner’da görünen <code style={{ fontSize: "0.76rem" }}>regime_multiplier</code> cezası: önce{" "}
-                                <SettingsSectionLink id="settings-section-sinyal-filtresi">Sinyal filtresi</SettingsSectionLink>{" "}
-                                sıkılaştırmak, min kaliteyi körü körüne düşürmekten çoğu zaman daha güvenli bir denemedir.
-                            </li>
-                        </ul>
-                    </PlaybookCard>
-                    <PlaybookCard
-                        title="Backtest genel olarak zayıf"
-                        symptom="Walk-forward veya uzun dönem metrikler düşük (getiri, drawdown, win rate)."
-                        focus="Önce evren ve giriş kuralları, sonra risk; tek seferde onlarca kaydırma yapma."
-                    >
-                        <ul style={{ margin: 0, paddingLeft: 18 }}>
-                            <li style={{ marginBottom: 8 }}>
-                                Evren: <SettingsSectionLink id="settings-section-finviz-evren">Finviz evren taraması</SettingsSectionLink>,{" "}
-                                <SettingsSectionLink id="settings-section-evren-filtreleri">Evren filtreleri</SettingsSectionLink> (manuel liste vs canlı Finviz farkı).
-                            </li>
-                            <li style={{ marginBottom: 8 }}>
-                                <SettingsSectionLink id="settings-section-skorlama">Skorlama ayarları</SettingsSectionLink> — tek seferde tek eksen seç (ör. sadece geç giriş cezaları veya sadece ağırlıklar).
-                            </li>
-                            <li style={{ marginBottom: 8 }}>
-                                <SettingsSectionLink id="settings-section-backtest-dongu">Backtest döngü (rejim / drawdown)</SettingsSectionLink> — ayıda giriş kapatma, drawdown durdurma.
-                            </li>
-                            <li style={{ marginBottom: 8 }}>
-                                Çıkış: canlı ile aynı (chandelier trail, tepe − 3 ATR) — ayrı
-                                backtest çıkış ayarı yok.
-                            </li>
-                            <li style={{ marginBottom: 0 }}>
-                                Özet: <Link href="/performance" style={{ color: "var(--accent)", fontWeight: 600 }}>Performance</Link> ve trade günlüğü ile birlikte oku.
-                            </li>
-                        </ul>
-                    </PlaybookCard>
-                    <PlaybookCard
-                        title="Belirli swing tipinde kayıp"
-                        symptom="Örneğin sadece Tip B veya sadece Tip C kötü."
-                        focus="İlgili tipin skor ve tutma parametreleri."
-                    >
-                        <ul style={{ margin: 0, paddingLeft: 18 }}>
-                            <li style={{ marginBottom: 8 }}>
-                                <SettingsSectionLink id="settings-section-swing-siniflandirma-gelismis">Swing sınıflandırma (S / C / B / A) — gelişmiş</SettingsSectionLink> — tip başına RSI, 5g, vol, tutma, min skor.
-                            </li>
-                            <li style={{ marginBottom: 8 }}>
-                                <SettingsSectionLink id="settings-section-skorlama">Skorlama ayarları</SettingsSectionLink> — tip bazlı cezalar ve ağırlıklar; alt başlıklar:{" "}
-                                <SettingsSectionLink id="settings-details-skorlama-kademe-tablolari">Kademe tabloları</SettingsSectionLink>,{" "}
-                                <SettingsSectionLink id="settings-details-skorlama-momentum-ham">Momentum ham puanlar</SettingsSectionLink>.
-                            </li>
-                            <li style={{ marginBottom: 0 }}>
-                                Liste kesimi: <SettingsSectionLink id="settings-section-rejim-min-kalite">Rejim</SettingsSectionLink> + Scanner{" "}
-                                <code style={{ fontSize: "0.76rem" }}>min_quality</code> /{" "}
-                                <code style={{ fontSize: "0.76rem" }}>top_n</code>.
-                            </li>
-                        </ul>
-                    </PlaybookCard>
-                </div>
-            </section>
-
-            <footer style={{ marginTop: 32, paddingTop: 20, borderTop: "1px solid var(--border)", fontSize: "0.75rem", color: "var(--text-muted)" }}>
-                Bu sayfa proje davranışının özetidir; kod değiştikçe motor ayrıntıları güncellenebilir. Sorun yaşarsan önce API logları ve{" "}
-                <Link href="/performance" style={{ color: "var(--accent)" }}>Performance</Link> metriklerine bak.
-            </footer>
+            </Section>
         </div>
     );
 }

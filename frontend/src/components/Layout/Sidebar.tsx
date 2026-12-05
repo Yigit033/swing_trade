@@ -16,22 +16,29 @@ interface SidebarProps {
     onToggleCollapse?: () => void;
 }
 
-const navItems = [
-    { href: "/", label: "Dashboard", icon: LayoutDashboard },
-    { href: "/how-it-works", label: "How It Works?", icon: BookOpen },
-    { href: "/scanner", label: "Scanner (eski kurallar)", icon: Search },
-    { href: "/scanner/history", label: "Eski Kurallar Geçmişi", icon: Clock },
-    { href: "/lookup", label: "Manual Lookup", icon: Zap },
-    { href: "/trades", label: "Paper Trades", icon: TrendingUp },
-    { href: "/pending", label: "Pending", icon: Clock },
-    { href: "/performance", label: "Performance", icon: BarChart3 },
-    { href: "/edge", label: "Sinyal Karnesi", icon: Target },
-    { href: "/orders", label: "Midas Emirleri", icon: ClipboardList },
-    { href: "/shadow", label: "Gölge Sinyaller", icon: Ghost },
-    { href: "/charts", label: "Charts", icon: LineChart },
-    { href: "/backtest", label: "Backtest", icon: FlaskConical },
-    { href: "/settings", label: "Ayarlar", icon: Settings },
-    { href: "/chat", label: "AI Chat", icon: MessageSquare },
+// Gruplar "Nasıl çalışır?" sayfasındaki sayfa tablosuyla aynı (how-it-works/page.tsx PAGES) — birlikte güncelle.
+const navGroups = [
+    { title: "Her gün", items: [
+        { href: "/", label: "Dashboard", icon: LayoutDashboard },
+        { href: "/orders", label: "Midas Emirleri", icon: ClipboardList },
+        { href: "/trades", label: "Paper Trades", icon: TrendingUp },
+        { href: "/pending", label: "Pending", icon: Clock },
+        { href: "/performance", label: "Performance", icon: BarChart3 },
+        { href: "/how-it-works", label: "Nasıl çalışır?", icon: BookOpen },
+    ] },
+    { title: "İzleme ve araçlar", items: [
+        { href: "/shadow", label: "Gölge Sinyaller", icon: Ghost },
+        { href: "/charts", label: "Charts", icon: LineChart },
+        { href: "/chat", label: "AI Chat", icon: MessageSquare },
+        { href: "/settings", label: "Ayarlar", icon: Settings },
+    ] },
+    { title: "Eski kurallar (kontrol grubu)", items: [
+        { href: "/scanner", label: "Scanner", icon: Search },
+        { href: "/scanner/history", label: "Tarama Geçmişi", icon: Clock },
+        { href: "/lookup", label: "Manual Lookup", icon: Zap },
+        { href: "/edge", label: "Sinyal Karnesi", icon: Target },
+        { href: "/backtest", label: "Backtest", icon: FlaskConical },
+    ] },
 ];
 
 export default function Sidebar({ isOpen = false, onClose, isMobile = false, collapsed = false, onToggleCollapse }: SidebarProps) {
@@ -93,8 +100,22 @@ export default function Sidebar({ isOpen = false, onClose, isMobile = false, col
 
             {/* Nav */}
             <nav style={{ flex: 1, padding: "8px 0", overflowY: "auto" }}>
-                {navItems.map(({ href, label, icon: Icon }) => {
-                    const active = pathname === href || (href !== "/" && pathname.startsWith(href));
+                {navGroups.map(({ title, items }, gi) => (
+                    <div key={title}>
+                        {isCollapsed ? (
+                            gi > 0 && <div style={{ height: 1, margin: "8px 12px", background: "var(--border)" }} />
+                        ) : (
+                            <div style={{
+                                padding: gi > 0 ? "14px 18px 4px" : "4px 18px 4px", fontSize: "0.62rem", fontWeight: 700,
+                                letterSpacing: "0.08em", textTransform: "uppercase", color: "var(--text-muted)",
+                            }}>
+                                {title}
+                            </div>
+                        )}
+                        {items.map(({ href, label, icon: Icon }) => {
+                    // En uzun eşleşen yol kazanır: /scanner/history açıkken /scanner seçili görünmesin.
+                    const active = pathname === href || (href !== "/" && pathname.startsWith(href + "/")
+                        && !items.some((o) => o.href !== href && o.href.startsWith(href + "/") && pathname.startsWith(o.href)));
                     return (
                         <Link
                             key={href}
@@ -113,7 +134,9 @@ export default function Sidebar({ isOpen = false, onClose, isMobile = false, col
                             )}
                         </Link>
                     );
-                })}
+                        })}
+                    </div>
+                ))}
             </nav>
 
             {/* Footer */}
