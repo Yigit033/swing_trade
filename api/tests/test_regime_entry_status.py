@@ -47,3 +47,38 @@ def test_grw_entries_carry_recent_scans_without_internal_fields(monkeypatch):
     assert regime._grw_scans() == [dict(asof="2026-12-01", hits=1, regime="BEAR", tickers=[])]
     monkeypatch.setattr(grw_scan_log, "recent", lambda limit=10: 1 / 0)
     assert regime._grw_scans() == []
+
+
+def test_system_health_tells_ok_waiting_and_missed_apart():
+    """Ana sayfa satırı: gece taraması ve gölge koşusu beklenen seans için çalıştı mı, son an geçti mi."""
+    from datetime import datetime, timezone
+    from api.routers.regime import system_health
+
+    sh = dict(expected_asof="2026-12-04", last_asof="2026-12-04", decided_at="2026-12-05T10:17:11Z",
+              next_deadline="2026-12-07T14:30:00Z", overdue_sessions=0, complete=True, issues=[])
+    before = datetime(2026, 12, 5, 12, tzinfo=timezone.utc)
+    after = datetime(2026, 12, 7, 15, tzinfo=timezone.utc)
+    ok = [dict(asof="2026-12-04", finished_at="2026-12-04T22:47:00Z")]
+    h = system_health(ok, sh, before)
+    assert (h["scan"]["state"], h["shadow"]["state"]) == ("OK", "OK") and h["expected_asof"] == "2026-12-04"
+    assert h["scan"]["finished_at"] == "2026-12-04T22:47:00Z" and h["shadow"]["finished_at"] == "2026-12-05T10:17:11Z"
+    # koştu ama eksik: tarama ertelendi, gölgede bir kural eksik
+    h = system_health([dict(asof="2026-12-04", deferred="SEC_UNAVAILABLE")],
+                      dict(sh, complete=False, issues=["H4: BACKLOG"]), before)
+    assert (h["scan"]["state"], h["scan"]["issue"]) == ("PARTIAL", "SEC_UNAVAILABLE")
+    assert (h["shadow"]["state"], h["shadow"]["issues"]) == ("PARTIAL", ["H4: BACKLOG"])
+    # beklenen seans henüz yok: son andan önce "bekleniyor", sonra "kaçtı"
+    old = [dict(asof="2026-12-03")]
+    stale = dict(sh, last_asof="2026-12-03", complete=False)
+    assert [system_health(old, stale, t)["scan"]["state"] for t in (before, after)] == ["WAITING", "MISSED"]
+    assert [system_health(old, stale, t)["shadow"]["state"] for t in (before, after)] == ["WAITING", "MISSED"]
+    assert system_health([], stale, before)["scan"] == dict(state="WAITING", last_asof=None, finished_at=None, issue=None)
+    # gölge geçmiş bir seansı kaçırdıysa (son koşu güncel olsa bile) kayıp görünür kalır
+    assert system_health(ok, dict(sh, overdue_sessions=1), before)["shadow"]["state"] == "MISSED"
+    assert system_health(ok, None, before) is None
+
+
+def test_entries_health_never_breaks_the_regime_response(monkeypatch):
+    from api.routers import regime
+    monkeypatch.setattr(regime, "system_health", lambda *a, **k: 1 / 0)
+    assert regime._health([]) is None

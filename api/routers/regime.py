@@ -3,7 +3,7 @@ Market Regime API — current regime + history.
 """
 
 import logging
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Optional
 
 from fastapi import APIRouter
@@ -51,6 +51,50 @@ def _grw_scans(limit: int = 10) -> list:
         return []
 
 
+def system_health(scans: list, shadow: Optional[dict], now: datetime) -> Optional[dict]:
+    """Ana sayfadaki "otomatik işler çalışıyor mu" satırı (saf fonksiyon).
+
+    İki iş: gece taraması (sanal hesaplar; ``grw_scan_log``) ve gölge koşusu (``shadow.runner.run_health``).
+    state: OK (beklenen seans tamam) | PARTIAL (koştu ama eksik/ertelendi) | WAITING (henüz koşmadı, son an
+    geçmedi) | MISSED (son an = bir sonraki açılış geçti, hâlâ yok → o seans kayıp). ``shadow`` yoksa None.
+    """
+    if not shadow or not shadow.get("expected_asof") or not shadow.get("next_deadline"):
+        return None
+    expected = shadow["expected_asof"]
+    past = now >= datetime.fromisoformat(str(shadow["next_deadline"]).replace("Z", "+00:00"))
+    late = "MISSED" if past else "WAITING"
+    top = scans[0] if scans else {}
+    if top.get("asof") == expected:
+        scan_state = "PARTIAL" if (top.get("error") or top.get("deferred")) else "OK"
+    else:
+        scan_state = late
+    if (shadow.get("overdue_sessions") or 0) > 0:
+        shadow_state = "MISSED"
+    elif shadow.get("last_asof") == expected:
+        shadow_state = "OK" if shadow.get("complete") else "PARTIAL"
+    else:
+        shadow_state = late
+    return dict(
+        expected_asof=expected, next_deadline=shadow["next_deadline"],
+        scan=dict(state=scan_state, last_asof=top.get("asof"), finished_at=top.get("finished_at"),
+                  issue=top.get("error") or top.get("deferred")),
+        shadow=dict(state=shadow_state, last_asof=shadow.get("last_asof"), finished_at=shadow.get("decided_at"),
+                    overdue_sessions=shadow.get("overdue_sessions"), issues=list(shadow.get("issues") or [])),
+    )
+
+
+def _health(scans: list) -> Optional[dict]:
+    """Canlı durum → ``system_health``. Hata rejim yanıtını bozmasın → None."""
+    try:
+        from swing_trader.shadow.ledger import ShadowLedger
+        from swing_trader.shadow.runner import run_health
+
+        return system_health(scans, run_health(ShadowLedger()), datetime.now(timezone.utc))
+    except Exception:
+        logger.exception("System health unavailable")
+        return None
+
+
 def _entries(market_regime: Optional[str]) -> Optional[dict]:
     """Ana sayfadaki "alım açık mı" satırı. Hata rejim yanıtını bozmasın → None."""
     try:
@@ -61,6 +105,7 @@ def _entries(market_regime: Optional[str]) -> Optional[dict]:
         out["auto_scan_enabled"] = bool(settings.auto_scan.enabled)
         if out["strategy"] == "GRW":
             out["scans"] = _grw_scans()
+            out["health"] = _health(out["scans"])
         return out
     except Exception:
         logger.exception("Entry status unavailable")

@@ -1,6 +1,6 @@
 "use client";
 import { usePerformance, usePending, useRegime } from "@/hooks/useApi";
-import type { GrwScan, RegimeData, RuleCheck, Trade } from "@/lib/api";
+import type { GrwScan, JobState, RegimeData, RuleCheck, SystemHealth, Trade } from "@/lib/api";
 import { StrategyBadge } from "@/components/StrategyBadge";
 import { TrendingUp, TrendingDown, Activity, Clock, Target } from "lucide-react";
 
@@ -102,6 +102,43 @@ const WIDE_OUTCOME: Record<string, { text: string; color: string }> = {
 };
 
 /** Ana kural (GRW) ne buldu: piyasa şartına ne kadar uzağız + son seansların hunisi ve kırılım veren hisseler. */
+const JOB_STATE: Record<JobState, [string, string]> = {
+  OK: ["var(--green)", "çalıştı"],
+  PARTIAL: ["var(--yellow)", "çalıştı, eksik var"],
+  WAITING: ["var(--text-muted)", "henüz çalışmadı (bekleniyor)"],
+  MISSED: ["var(--red)", "ÇALIŞMADI"],
+};
+
+/** Otomatik işler beklenen seans için çalıştı mı? Biri sessizce durursa burada kırmızı görünür. */
+function SystemHealthCard({ h }: { h: SystemHealth }) {
+  const deadline = scanTime(h.next_deadline).replace("tarandı ", "");
+  const rows: [string, JobState, string | null | undefined, string | null | undefined, string, string][] = [
+    ["Gece taraması (üç sanal hesap)", h.scan.state, h.scan.last_asof, h.scan.finished_at,
+      h.scan.issue ? `eksik: ${h.scan.issue}` : "", "cron-job.org işini kontrol edin"],
+    ["Gölge koşusu (10 kural, işlem açmaz)", h.shadow.state, h.shadow.last_asof, h.shadow.finished_at,
+      [(h.shadow.overdue_sessions ?? 0) > 0 ? `${h.shadow.overdue_sessions} seans kayıp` : "",
+        h.shadow.issues.length ? `eksik: ${h.shadow.issues.join(", ")}` : ""].filter(Boolean).join(" · "),
+      "GitHub → Actions → Shadow Run'ı kontrol edin"],
+  ];
+  const bad = rows.some((r) => r[1] === "MISSED");
+  return (
+    <div className="glass-card" style={{ padding: "12px 22px", marginBottom: 20, borderLeft: `3px solid ${bad ? "var(--red)" : "var(--border)"}` }}>
+      <div style={{ fontSize: "0.8rem", fontWeight: 700, marginBottom: 6 }}>
+        Otomatik işler çalışıyor mu? <span style={{ fontWeight: 400, color: "var(--text-muted)" }}>
+          Beklenen seans {h.expected_asof} · son an {deadline}</span>
+      </div>
+      {rows.map(([name, state, asof, at, note, fix]) => (
+        <div key={name} style={{ fontSize: "0.78rem", lineHeight: 1.7, color: "var(--text-secondary)" }}>
+          <span style={{ color: JOB_STATE[state][0], fontWeight: 700 }}>●</span> {name}:{" "}
+          <b style={{ color: JOB_STATE[state][0] }}>{JOB_STATE[state][1]}</b>
+          {" · son çalıştığı seans "}{asof ?? "—"}{at ? `, ${scanTime(at).replace("tarandı ", "")}` : ""}
+          {note ? ` · ${note}` : ""}{state === "MISSED" ? ` — ${fix}.` : ""}
+        </div>
+      ))}
+    </div>
+  );
+}
+
 function GrwScanCard({ regime }: { regime: RegimeData }) {
   const scans = regime.entries?.scans ?? [];
   const bd = regime.bull_days_5;
@@ -388,6 +425,7 @@ export default function DashboardPage() {
         );
       })()}
 
+      {regime?.entries?.health && <SystemHealthCard h={regime.entries.health} />}
       {regime && regime.entries?.strategy === "GRW" && regime.regime !== "UNKNOWN" && <GrwScanCard regime={regime} />}
       {perf?.rule_check && <RuleCheckCard c={perf.rule_check} />}
 

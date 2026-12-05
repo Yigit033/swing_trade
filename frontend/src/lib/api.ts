@@ -386,7 +386,18 @@ export interface RegimeData {
         auto_scan_enabled?: boolean;
         /** Ana kuralın (GRW) son seans taramaları, en yeni önce. */
         scans?: GrwScan[];
+        /** Otomatik işler beklenen seans için çalıştı mı (gece taraması + gölge koşusu). */
+        health?: SystemHealth | null;
     } | null;
+}
+
+export type JobState = "OK" | "PARTIAL" | "WAITING" | "MISSED";
+export interface SystemHealth {
+    expected_asof: string;                 // en yeni tamamlanmış seans (ABD kapanış günü)
+    next_deadline: string;                 // bu seans için son an: bir sonraki açılış (UTC ISO)
+    scan: { state: JobState; last_asof?: string | null; finished_at?: string | null; issue?: string | null };
+    shadow: { state: JobState; last_asof?: string | null; finished_at?: string | null;
+              overdue_sessions?: number | null; issues: string[] };
 }
 
 export interface GrwScan {
