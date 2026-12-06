@@ -415,7 +415,7 @@ def test_report_portfolio_sizes_by_risk_like_the_lab():
 
 
 def test_other_strategies_keep_fixed_ten_percent_sizing():
-    assert set(report.SIZING_BY) == set(rules.GRW_FAMILY) == {"GRW", "GRWA", "SML", "THR"}
+    assert set(report.SIZING_BY) == set(rules.GRW_FAMILY) == {"GRW", "GRWA", "SML", "THR", "PBK"}
     assert all(report.SIZING_BY[k] == report.SIZING_BY["GRW"] for k in rules.GRW_FAMILY)
     days = rules.sessions_between(date(2025, 6, 2), date(2025, 6, 30))
     iso = [d.isoformat() for d in days]

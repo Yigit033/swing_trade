@@ -93,7 +93,7 @@ function SystemHealthCard({ h }: { h: SystemHealth }) {
   const rows: [string, JobState, string | null | undefined, string | null | undefined, string, string][] = [
     ["Gece taraması (üç sanal hesap)", h.scan.state, h.scan.last_asof, h.scan.finished_at,
       h.scan.issue ? `eksik: ${h.scan.issue}` : "", "cron-job.org işini kontrol edin"],
-    ["Gölge koşusu (10 kural, işlem açmaz)", h.shadow.state, h.shadow.last_asof, h.shadow.finished_at,
+    ["Gölge koşusu (12 kural, işlem açmaz)", h.shadow.state, h.shadow.last_asof, h.shadow.finished_at,
       [(h.shadow.overdue_sessions ?? 0) > 0 ? `${h.shadow.overdue_sessions} seans kayıp` : "",
         h.shadow.issues.length ? `eksik: ${h.shadow.issues.join(", ")}` : ""].filter(Boolean).join(" · "),
       "GitHub → Actions → Shadow Run'ı kontrol edin"],

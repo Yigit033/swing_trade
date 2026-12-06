@@ -47,6 +47,7 @@ const REASON_LABEL: Record<string, string> = {
     NO_SIGNAL_BAR: "Sinyal günü fiyat verisi yok",
     STOP: "Stop oldu",
     TIME: "Süre doldu",
+    RULE: "Kapanış 5 günlük ortalamanın üstüne çıktı",
     TRAIL: "Satış şartı geldi (iz süren stop ya da kapanış 50 günlük ortalamanın altına indi)",
     NOT_BULL: "Piyasa yükselişte değil",
     NO_GROWTH_DATA: "Büyüme verisi yok ya da eski (SEC)",
@@ -249,7 +250,8 @@ function evidence(t: ShadowTrade): string | null {
     if (t.strategy === "H5") return `kâr beklentinin %${t.key.toFixed(0)} üstünde`;
     if (t.strategy === "H4") return `yöneticiler $${Math.round(t.key / 1000)}K hisse aldı`;
     if (t.strategy === "MOM") return `12 ay getirisi %${(t.key * 100).toFixed(0)} (son ay hariç)`;
-    if (["GRW", "GRWA", "SML", "THR"].includes(t.strategy)) return `son 12 ay getirisi %${(t.key * 100).toFixed(0)}`;
+    if (["GRW", "GRWA", "SML", "THR", "PBK"].includes(t.strategy)) return `son 12 ay getirisi %${(t.key * 100).toFixed(0)}`;
+    if (t.strategy === "DIP") return `2 günlük RSI ${(-t.key).toFixed(1)} (5'in altı = sert satış)`;
     return null;
 }
 
@@ -329,8 +331,13 @@ export default function ShadowPage() {
         if (hideSkipped) list = list.filter(t => t.status !== "SKIPPED");
         return list;
     }, [data, strategy, hideSkipped]);
+    // Düğmelerdeki sayı defterin tamamıdır (liste her kuraldan yalnız en yeni kayıtları taşır).
     const counts = useMemo(() => {
         const c: Record<string, number> = {};
+        if (data?.totals) {
+            for (const [code, by] of Object.entries(data.totals)) c[code] = Object.values(by).reduce((a, b) => a + b, 0);
+            return c;
+        }
         for (const t of data?.trades || []) c[t.strategy] = (c[t.strategy] ?? 0) + 1;
         return c;
     }, [data]);
@@ -353,7 +360,7 @@ export default function ShadowPage() {
                         <Ghost size={22} /> Gölge Sinyaller
                     </h1>
                     <p style={{ color: "var(--text-muted)", margin: "6px 0 0", fontSize: 13, maxWidth: 820 }}>
-                        Burada 10 kural <strong>gerçek para olmadan</strong> izlenir: her gece her kural kendi şartına uyan hisseyi
+                        Burada {ORDER.length} kural <strong>gerçek para olmadan</strong> izlenir: her gece her kural kendi şartına uyan hisseyi
                         bulur ve &quot;alsaydı ne olurdu&quot; diye kendi defterine yazar. Kurallar birbirinin kaydına dokunmaz ve
                         sonradan değiştirilmez. Geçmiş sınavda hiçbiri iki dönemde de endeksi geçemedi; geçerli kanıt yalnız
                         buradaki canlı kayıttan gelebilir. Paralı sanal hesaplar (ana kural, sıçrama, eski kurallar) ayrıdır:
@@ -426,7 +433,7 @@ export default function ShadowPage() {
                     </label>
                     <span style={{ color: "var(--text-muted)", fontSize: 12 }}>
                         {rows.length} satır gösteriliyor{hideSkipped && skippedHidden > 0 ? ` · ${skippedHidden} alınmayan karar gizli (kural buldu ama şartı tutmadığı için almadı)` : ""}
-                        {data.total_trades > data.trades.length ? ` · en yeni ${data.trades.length} / ${data.total_trades} kayıt` : ""}
+                        {data.total_trades > data.trades.length ? ` · her kuraldan en yeni ${data.per_rule ?? data.trades.length} kayıt listelenir (defterde toplam ${data.total_trades})` : ""}
                     </span>
                 </div>
                 <div style={{ overflowX: "auto" }}>

@@ -1553,3 +1553,59 @@ Koşu: `lab/thr_ag.py run` (`output/lab_liq/ag_result.json`, `ag_run.log`); ön 
 
 **Sonuç (önceden sabit kural uygulandı).** Sıçrama hesabı T0 ile ayrı sanal hesapta ("THR") canlıya alınır. Ana kural
 hesabı değişmez. Eşik oynatması yapılmaz.
+
+# Ek AH — Gölgede "zayıflığı alan" iki kural: PBK (yükselen eğilimde geri çekilme dönüşü) ve DIP (panik dibi)
+
+**Yazıldığı an:** 2026-12-06, kullanıcı kararıyla ("ikisini de gölgeye ekle"), ileri testin hiçbir verisi yokken.
+Görülenler: Ek AF sonucu (PBK **KALDI**: tek başına −16.0% / +22.8%, GRW ile tek hesapta düşüş −47.6) ve Ek T sonucu
+(DIP **KALDI**: havuz farkı +0.02 [−0.05, +0.10]; portföy −59.7% / −100%, sabit emir ücreti yüzünden). Bu ek, Ek AF'deki
+"PBK yalnız GEÇTİ ise gölgeye alınır" ve Ek T'deki "KALDI → kapanır" hükümlerinin **etiketli istisnasıdır** (Ek U ve
+Ek W ile aynı düzen): yalnız gölge kayıt, gerçek para yok, sanal hesap yok, canlı kurallar değişmez, geçmiş sınavların
+hükmü değişmez. Gerekçe: gölgedeki on kuralın hepsi güçlenen hisseyi alıyor; zayıflayanı alan kural yok. Hangi türün
+ileride daha çok kazandırdığı ancak yan yana ileri kayıtla görülebilir. İkisi de gerçek para adayı DEĞİLDİR.
+
+**PBK — kurallar (Ek AF PBK ile birebir, donuk; ayrı kilit `PARAMS_PBK`).**
+- Havuz G ∪ S (o günün değerleriyle): fiyat ≥ 10 $, 63 seans ortalama hacim > 300K; piyasa değeri ≥ 1 mlr $ ise 20 seans
+  ortalama dolar hacim > 10M $, 300 mln $ ≤ değer < 1 mlr $ ise > 5M $.
+- Tetik, t günü: Close > SMA200; SMA50 > SMA200; SMA50_t > SMA50_{t−10}; Close ≥ 0,75 × 252 seansın en yüksek High'ı;
+  son 5 seansın (t−4 … t) en düşük Low'u hem ≤ 0,92 × (t'den önceki 20 seansın en yüksek High'ı) hem ≤ 1,03 × SMA50_t;
+  dönüş günü: Close_t > High_{t−1}, Close_t > Close_{t−1}, Close_t > SMA50_t, Hacim_t ≥ 50 seans ortalama hacim (t dahil).
+  Aynı gün VCE kırılımı ya da THR sıçraması veren hisse PBK sayılmaz.
+- GRW ortak kuralları aynen: SEC büyüme şartı (satış ≥ %25, net sonuç bir yıl öncesinden iyi), SPY rejimi BULL, giriş
+  t+1 açılış, stop = max(Low_t, giriş × 0,92) (açılış ≤ Low_t ise işlem yok), çıkış kapanış < SMA50 → ertesi açılış,
+  hisse başına tek açık kayıt, aynı gün sırası 12 aylık getiri (Close_t / Close_{t−252} − 1).
+- Değerlendirme: maliyet temkinli tek değer **50 bps** gidiş-dönüş (THR ile aynı) + portföyde 1,5 $/emir; portföy boyutu
+  GRW ile aynı (%1 risk, 2 zarardan sonra %0,5, en çok %25); kıyas SPY al-tut.
+- **Kapı (GRW ile aynı):** F1 ≥ 24 ay VE ≥ 60 uygun kapanmış işlem; F2 işlem başı net ortalama > 0 VE giriş günü kümeli
+  bootstrap %95 CI alt sınırı > 0; F3 portföy toplamı > SPY al-tut; F4 max düşüş > −35%. 36. ayda hâlâ aday değilse KALDI.
+
+**DIP — kurallar (Ek T DIP ile birebir, donuk; ayrı kilit `PARAMS_DIP`).**
+- Havuz L (o günün değerleriyle): fiyat ≥ 7 $, 63 seans ortalama hacim > 300K, 20 seans ortalama dolar hacim > 5M $,
+  piyasa değeri ≥ 10 mlr $.
+- Sinyal, t günü: Close_t > SMA200_t; RSI(2)_t < 5 (Wilder: `ewm(alpha=1/2, adjust=False, min_periods=2)`, ortalama kayıp 0
+  ise RSI = 100); Close_t > 0,95 × SMA50_t. Piyasa şartı ve büyüme şartı YOK.
+- Giriş t+1 açılış. Çıkış: giriş günü dahil, Close > SMA5 olan ilk günün kapanışı; en geç 10. seansın kapanışı. Felaket
+  stop'u giriş × 0,85 (her gün önce stop; boşlukta açılıştan). Hisse başına tek açık kayıt; aynı gün sırası RSI(2) küçükten
+  büyüğe.
+- Değerlendirme: **10 bps** gidiş-dönüş; portföy 10.000 $, pozisyon başına %10, + 1,5 $/emir; kıyas SPY al-tut.
+- **Kapı (Ek U düzeni):** F1 ≥ 24 ay VE ≥ 150 uygun kapanmış işlem; F2 işlem başı net ortalama (10 bps) > 0 VE giriş günü
+  kümeli bootstrap %95 CI alt sınırı > 0; F3 portföy toplamı (ücret dahil) > SPY al-tut; F4 max düşüş > −35%. Net ortalama
+  ≤ 0 → KALDI; 36. ayda hâlâ aday değilse KALDI. Otomatik terfi yok.
+
+**Canlı uygulamanın lab'dan farkları (kuralları değiştirmez).**
+- PBK adayları ikinci bir gece Finviz sorgusundan gelir (piyasa değeri > 300 mln $, fiyat > 10 $, ortalama hacim > 300K,
+  SMA50 > SMA200, fiyat > SMA50, gün artıda). Tarama ertesi gün koşarsa Finviz'in o güne kayan iki süzgeci (fiyat > SMA50,
+  gün artıda) atılır; tetik her durumda o seansın canlı barlarıyla ölçülür. Piyasa değeri Finviz'den (lab: hisse sayısı × fiyat).
+- DIP'in büyük şirket listesi Finviz'den (piyasa değeri > 10 mlr $, fiyat > 7 $, ortalama hacim > 300K) en çok **7 günde
+  bir** yenilenir ve defterde saklanır; günlük piyasa değeri = listedeki değer × (o günün kapanışı ÷ liste günü kapanışı).
+  10 mlr $ sınırını yukarı geçen bir şirket en geç bir sonraki yenilemede listeye girer. Liste yenilenemezse eski liste en
+  çok 21 gün kullanılır; sonra karar ertelenir.
+- Fiyatlar canlı fetcher'dan (yfinance). Büyük şirket listesinin en az %80'inde o seansın barı yoksa veri gelmemiştir →
+  karar ertelenir. Giriş günü açılış barı yoksa kayıt "alınmadı" olur.
+- BULL dışı günlerde PBK için SEC'e gidilmez (GRW ile aynı); kayıt SKIPPED / NOT_BULL yazılır.
+- Gece koşusunun süre bütçesi yetmezse adım ertelenir; yedek tetikleyiciler açılıştan önce yeniden dener. Açılıştan sonra
+  yazılan karar "geç" işaretlenir ve değerlendirmeye girmez (Ek C).
+
+**Bilinen sınırlar.** İkisi de geçmiş sınavda kaldı; ileri kayıt bir hak, kanıt değil. DIP'in portföy sonucu sabit emir
+ücretine çok duyarlı (1.000 $'lık pozisyonda gidiş-dönüş 3 $ = %0,30). PBK'nın eşikleri "50 günlük ortalamaya geri çekilme"
+tarifinin tek bir yorumudur; eşik oynatması yapılmaz. Diğer kuralların kilitleri ve kapıları değişmez.

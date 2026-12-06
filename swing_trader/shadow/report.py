@@ -9,8 +9,8 @@ from typing import Dict, List, Optional
 import numpy as np
 import pandas as pd
 
-from .rules import (PARAMS, PARAMS_GRW, PARAMS_GRWA, PARAMS_H6, PARAMS_H6S, PARAMS_H6SR, PARAMS_MOM, PARAMS_SML,
-                    PARAMS_THR)
+from .rules import (PARAMS, PARAMS_DIP, PARAMS_GRW, PARAMS_GRWA, PARAMS_H6, PARAMS_H6S, PARAMS_H6SR, PARAMS_MOM,
+                    PARAMS_PBK, PARAMS_SML, PARAMS_THR)
 
 COST = PARAMS["common"]["cost_pct"]
 GATE = {
@@ -36,10 +36,16 @@ BENCHMARK_BY = {"MOM": PARAMS_MOM["regime_index"], "GRW": PARAMS_GRW["regime_ind
 SIZING_BY = {"GRW": dict(risk=PARAMS_GRW["risk"], cold=PARAMS_GRW["risk_cold"], streak=PARAMS_GRW["cold_streak"],
                          max_frac=PARAMS_GRW["max_frac"])}
 SIZING_BY["GRWA"] = dict(SIZING_BY["GRW"])               # Ek AE: boyut GRW ile aynı
-for _name, _p in (("SML", PARAMS_SML), ("THR", PARAMS_THR)):   # Ek AF: kapı, boyut ve kıyas GRW ile aynı; maliyet 50 bps
+# Ek AF (SML, THR) ve Ek AH (PBK): kapı, boyut ve kıyas GRW ile aynı; maliyet 50 bps
+for _name, _p in (("SML", PARAMS_SML), ("THR", PARAMS_THR), ("PBK", PARAMS_PBK)):
     GATE[_name] = dict(min_closed=_p["min_closed"], min_months=_p["min_months"], max_months=_p["max_months"])
     COST_BY[_name], FEE_BY[_name], BENCHMARK_BY[_name] = _p["cost_pct"], _p["fee_per_order"], _p["regime_index"]
     SIZING_BY[_name] = dict(SIZING_BY["GRW"])
+# Ek AH DIP: büyük ve likit hisseler → 10 bps + 1.5$/emir, sabit %10 pozisyon, kıyas SPY (Ek U düzeni).
+GATE["DIP"] = dict(min_closed=PARAMS_DIP["min_closed"], min_months=PARAMS_DIP["min_months"],
+                   max_months=PARAMS_DIP["max_months"])
+COST_BY["DIP"], FEE_BY["DIP"], BENCHMARK_BY["DIP"] = (PARAMS_DIP["cost_pct"], PARAMS_DIP["fee_per_order"],
+                                                      PARAMS_DIP["regime_index"])
 
 
 def boot_ci(df: pd.DataFrame, col: str, n: int = 2000, seed: int = 7):

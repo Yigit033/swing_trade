@@ -513,6 +513,139 @@ def grw_hits(asof: date) -> Dict:
     return dict(hits=hits, wide=wide, stats=stats, detail=detail)
 
 
+# ── Ek AH: PBK (geri çekilme dönüşü) ve DIP (panik dibi) — gölge adayları ─────────────────────────────
+
+WEAK_HISTORY_DAYS = 430     # 252 seans (zirve, 12 aylık getiri) + SMA200 için takvim günü payı (MOM ile aynı)
+# PBK tetiğinin zorunlu kıldığı şartların üst kümesi (SMA50 > SMA200, fiyat > SMA50, gün artıda) + havuz G ∪ S ön elemesi.
+PBK_FINVIZ_FILTERS = {"Market Cap.": "+Small (over $300mln)", "Price": "Over $10", "Average Volume": "Over 300K",
+                      "200-Day Simple Moving Average": "SMA200 below SMA50",
+                      "50-Day Simple Moving Average": "Price above SMA50", "Change": "Up"}
+# Finviz bu ikisini SORGU ANINDAKİ güne göre uygular; dönüş günü 50 günlük ortalamanın hemen üstünde kapanır,
+# ertesi gün altına inebilir → geç koşuda ikisi de atılır (aday listesi büyür, hiçbir sinyal kaçmaz).
+PBK_FINVIZ_SAME_DAY_ONLY = ("50-Day Simple Moving Average", "Change")
+DIP_MIN_CURRENT = 0.8       # büyük şirket listesinin en az bu oranında seans barı yoksa veri gelmemiştir → ertele
+
+
+def _clean_bars(df) -> Optional[pd.DataFrame]:
+    """Tarihe göre sıralı, kapanışı dolu barlar (``Date`` sütunlu). Boşsa None."""
+    if df is None or len(df) == 0:
+        return None
+    x = df if "Date" in df.columns else df.reset_index().rename(columns={"index": "Date"})
+    x = x.dropna(subset=["Close"]).sort_values("Date").reset_index(drop=True)
+    return x if len(x) else None
+
+
+def _ret_12m(bars: pd.DataFrame) -> float:
+    c = bars["Close"].astype(float)
+    return float(c.iloc[-1] / c.iloc[-253] - 1) if len(c) > 252 and c.iloc[-253] > 0 else 0.0
+
+
+def pbk_hits(asof: date, have: Optional[Dict[str, pd.DataFrame]] = None) -> Dict:
+    """Ek AH PBK: havuz G ∪ S'de geri çekilme dönüşü veren hisseler: {hits: [{ticker, cap, close, low, dv20, key}], stats}.
+
+    Finviz ön elemesi → 13 aylık canlı barlar → son bar ``asof`` → aynı gün VCE kırılımı ya da THR sıçraması
+    VERMEYEN → ``rules.check_pullback`` → havuz G ya da S. ``key`` = 12 aylık getiri (aynı gün öncelik sırası).
+    ``have``: bu koşuda zaten indirilmiş 13 aylık barlar (DIP'in büyük şirketleri) — yeniden indirilmez.
+    Sorgu çökerse ``stats.error`` = UNIVERSE_UNAVAILABLE.
+    """
+    from ..small_cap.signals import SmallCapSignals
+    from ..small_cap.universe import SmallCapUniverse
+    from . import rules
+
+    u = SmallCapUniverse()
+    u._last_query_errors = []
+    filters = dict(PBK_FINVIZ_FILTERS)
+    stats: Dict = dict(candidates=0, fetched=0, current_bar=0, other_signal=0, signals=0, in_pool=0)
+    if finviz_is_late(asof):
+        for k in PBK_FINVIZ_SAME_DAY_ONLY:
+            filters.pop(k, None)
+        stats["late_universe"] = True
+    df = u._run_finviz_query(filters, "PBK PULLBACK")
+    if u._last_query_errors:
+        return dict(hits=[], stats=dict(stats, error="UNIVERSE_UNAVAILABLE"))
+    if df is None or len(df) == 0 or "Market Cap" not in df.columns:
+        return dict(hits=[], stats=stats)
+    caps: Dict[str, float] = {}
+    for t, cap in zip(df["Ticker"].astype(str).str.strip().str.upper(), df["Market Cap"]):
+        c = u._parse_market_cap(cap)
+        if c and c >= rules.PARAMS_PBK["cap_min"]:
+            caps[t] = float(c)
+    stats["candidates"] = len(caps)
+    if not caps:
+        return dict(hits=[], stats=stats)
+    have = have or {}
+    missing = sorted(t for t in caps if t not in have)
+    data = dict(fetch_bars(missing, date.fromordinal(asof.toordinal() - WEAK_HISTORY_DAYS), asof)) if missing else {}
+    sig, hits = SmallCapSignals(), []
+    for t in sorted(caps):
+        bars = _clean_bars(data.get(t) if t in data else have.get(t))
+        if bars is None:
+            continue
+        stats["fetched"] += 1
+        if pd.Timestamp(bars["Date"].iloc[-1]).date() != asof:     # bayat/eksik son bar → bu koşuda karar yok
+            continue
+        stats["current_bar"] += 1
+        live = bars.tail(130).reset_index(drop=True)                # gece taramasının 6 aylık penceresi
+        if bool(sig.check_vce_breakout(live)[0]) or rules.check_thrust(live):
+            stats["other_signal"] += 1                              # o hisse GRW / SML / THR'nin
+            continue
+        if not rules.check_pullback(bars):
+            continue
+        stats["signals"] += 1
+        ok, facts = rules.grw_pool(bars, caps[t])
+        if not ok:
+            ok, facts = rules.grw_pool(bars, caps[t], rules.PARAMS_SML)
+        if not ok:
+            continue
+        stats["in_pool"] += 1
+        hits.append(dict(ticker=t, cap=caps[t], close=facts["close"], low=float(bars["Low"].iloc[-1]),
+                         dv20=facts["dv20"], key=_ret_12m(bars)))
+    return dict(hits=hits, stats=stats)
+
+
+def dip_hits(asof: date, caps: Dict[str, float], caps_day: date) -> Dict:
+    """Ek AH DIP: havuz L'de panik dibi sinyali veren hisseler: {hits: [{ticker, cap, close, rsi2, sma200, sma50,
+    dv20, key}], stats, bars}.
+
+    ``caps`` = büyük şirket listesi {sembol: piyasa değeri}, ``caps_day`` = listenin alındığı seans. Günlük piyasa
+    değeri = listedeki değer × (``asof`` kapanışı ÷ ``caps_day`` kapanışı). ``key`` = −RSI(2) (en çok satılan önce).
+    ``bars`` = indirilen 13 aylık barlar (aynı koşuda PBK yeniden indirmesin). Listenin ``DIP_MIN_CURRENT``'ten azında
+    ``asof`` barı varsa ``stats.error`` = NO_CURRENT_BARS (veri henüz gelmemiş).
+    """
+    from . import rules
+
+    p = rules.PARAMS_DIP
+    data = dict(fetch_bars(sorted(caps), date.fromordinal(asof.toordinal() - WEAK_HISTORY_DAYS), asof)) if caps else {}
+    stats: Dict = dict(universe=len(caps), fetched=0, current_bar=0, in_pool=0, signals=0)
+    hits, kept = [], {}
+    for t in sorted(caps):
+        bars = _clean_bars(data.get(t))
+        if bars is None:
+            continue
+        stats["fetched"] += 1
+        kept[t] = bars
+        days = pd.to_datetime(bars["Date"]).dt.date.to_numpy()
+        if days[-1] != asof:
+            continue
+        stats["current_bar"] += 1
+        c = bars["Close"].astype(float).to_numpy()
+        at = np.nonzero(days == caps_day)[0]
+        cap = float(caps[t]) * (float(c[-1]) / float(c[at[0]]) if len(at) and c[at[0]] > 0 else 1.0)
+        ok, facts = rules.grw_pool(bars, cap, p)
+        if not ok:
+            continue
+        stats["in_pool"] += 1
+        d = rules.dip_facts(bars)
+        if not d["ok"]:
+            continue
+        stats["signals"] += 1
+        hits.append(dict(ticker=t, cap=cap, close=d["close"], rsi2=d["rsi2"], sma200=d["sma200"], sma50=d["sma50"],
+                         dv20=facts["dv20"], key=-float(d["rsi2"])))
+    if caps and stats["current_bar"] < DIP_MIN_CURRENT * len(caps):
+        return dict(hits=[], stats=dict(stats, error="NO_CURRENT_BARS"), bars=kept)
+    return dict(hits=hits, stats=stats, bars=kept)
+
+
 def _sec_cik(ticker: str) -> Optional[int]:
     if not _cik_cache:
         rows = json.loads(_sec_get(SEC_TICKERS_URL).decode("utf-8"))

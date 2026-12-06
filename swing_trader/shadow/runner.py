@@ -1,7 +1,8 @@
-"""Gölge sinyallerin günlük koşusu (H4, H5, H6/H6S/H6SR, MOM, GRW). Ana ürünün işlemlerine DOKUNMAZ.
+"""Gölge sinyallerin günlük koşusu (H4, H5, H6/H6S/H6SR, MOM, GRW ailesi, DIP, PBK). Ana ürünün işlemlerine DOKUNMAZ.
 
 Sıra: yeni H6 sinyalleri → yeni H5 olayları → yeni H4 olayları → MOM ay sonu kararı (yalnız ay sonu
-seansı için) → GRW büyüme + kırılım → bekleyen/açık gölge işlemlerin güncellenmesi → rapor + terfi kapısı.
+seansı için) → GRW büyüme + kırılım (+ GRWA, SML, THR) → DIP panik dibi → PBK geri çekilme dönüşü →
+bekleyen/açık gölge işlemlerin güncellenmesi → rapor + terfi kapısı.
 Her adım ayrı try/except: biri düşerse diğerleri çalışır.
 
 Karar zamanı: sinyal ``decided_at`` ile yazılır. Bu zaman girişin açılışından (09:30 ET)
@@ -621,6 +622,138 @@ def run_wide(ledger: ShadowLedger, src, asof: date, now: datetime, res: Dict) ->
     return out
 
 
+# ── Ek AH: DIP (panik dibi) ve PBK (geri çekilme dönüşü) ─────────────────────
+
+DIP_STEP_BUDGET_S = 200           # adım başlamadan önce kalan süre bundan azsa ertele (yedek tetikleyici tamamlar)
+PBK_STEP_BUDGET_S = 240
+
+
+def _lock(ledger: ShadowLedger, name: str, sha: str, asof: date) -> Optional[Dict]:
+    """Kural kilidi: ilk koşuda yazılır; sonradan değiştiyse hata sözlüğü döner (yeni kayıt üretilmez)."""
+    k = name.lower()
+    if ledger.get_meta(f"params_{k}_sha256") is None:
+        ledger.set_meta(f"params_{k}_sha256", sha)
+        ledger.set_meta(f"{k}_live_start", asof.isoformat())
+    if ledger.get_meta(f"params_{k}_sha256") != sha:
+        return dict(error=f"{name}_PARAMS_CHANGED_WITHOUT_PREREGISTRATION")
+    return None
+
+
+def dip_universe(ledger: ShadowLedger, src, asof: date) -> Dict:
+    """DIP'in büyük şirket listesi: {asof, caps} — defterde saklanır, en çok 7 günde bir Finviz'den yenilenir.
+
+    Yenileme başarısızsa eski liste en çok 21 gün kullanılır (``stale`` işaretiyle); o da yoksa {}.
+    """
+    p = rules.PARAMS_DIP
+    cache = ledger.get_meta("dip_universe") or None
+    age = (asof - date.fromisoformat(cache["asof"])).days if cache and cache.get("asof") else None
+    if age is not None and 0 <= age < p["universe_refresh_days"] and cache.get("caps"):
+        return cache
+    fresh = src.mom_universe()                            # aynı sorgu: değer > 10 mlr $, fiyat > 7 $, hacim > 300K
+    if fresh:
+        cache = dict(asof=asof.isoformat(), caps={t: float(c) for t, c in fresh.items()})
+        ledger.set_meta("dip_universe", cache)
+        return cache
+    if age is not None and 0 <= age <= p["universe_stale_days"] and cache.get("caps"):
+        return dict(cache, stale=True)
+    return {}
+
+
+def run_dip(ledger: ShadowLedger, src, asof: date, now: datetime) -> Dict:
+    """Ek AH DIP — havuz L'de panik dibi sinyali veren her hisse PENDING (piyasa / büyüme şartı yok). Liste ya da
+    seans barları yoksa ``deferred``.
+
+    "Hisse başına tek açık kayıt" burada DEĞİL, giriş günü ``update_trades``'te uygulanır (lab/challengers.simulate:
+    önceki işlemin çıkışı yeni girişten önceyse yeni işlem açılır). Tutuş 1–10 seans olduğundan sinyal anında
+    "bekliyor / elde" diye elemek, dün girip dün kapanan bir işlemin ertesi günkü sinyalini yanlışlıkla atlatırdı.
+
+    Dönüşteki ``_bars`` (indirilen 13 aylık barlar) yalnız aynı koşudaki PBK içindir; çağıran onu çıkarır.
+    """
+    err = _lock(ledger, "DIP", rules.PARAMS_DIP_SHA256, asof)
+    if err:
+        return err
+    uni = dip_universe(ledger, src, asof)
+    if not uni:
+        return dict(deferred="UNIVERSE_UNAVAILABLE")
+    res = src.dip_hits(asof, uni["caps"], date.fromisoformat(uni["asof"]))
+    stats = dict(res.get("stats") or {})
+    out: Dict = dict(universe_asof=uni["asof"], _bars=res.get("bars") or {})
+    if uni.get("stale"):
+        out["universe_stale"] = True
+    if stats.get("error"):
+        return dict(out, deferred=stats.pop("error"), **stats)
+    hits = sorted(res.get("hits") or [], key=lambda h: -float(h.get("key") or 0))    # en düşük RSI(2) önce
+    if not hits:
+        return dict(out, hits=0, added=0, **stats)
+    regime = None
+    try:                                                  # yalnız bilgi (sonradan rejime göre ayırmak için)
+        reg = _regime_on(src.fetch_bars({"SPY", "^VIX"}, asof - timedelta(days=400), asof), "SPY", asof)
+        regime = None if reg is None else str(reg.get("regime", "UNKNOWN")).upper()
+    except Exception:
+        logger.exception("DIP: SPY regime note failed")
+    rows = [dict(
+        strategy="DIP", ticker=h["ticker"], event_date=asof.isoformat(), signal_date=asof.isoformat(),
+        decided_at=_utc_iso(now), key=float(h["key"]), status="PENDING", late_decision=_late(now, asof), warmup=0,
+        details=dict(rsi2=round(float(h["rsi2"]), 2), close=float(h["close"]), sma200=round(float(h["sma200"]), 4),
+                     sma50=round(float(h["sma50"]), 4), cap=float(h["cap"]), regime=regime)) for h in hits]
+    return dict(out, hits=len(hits), regime=regime, added=ledger.add_trades(rows), PENDING=len(rows), **stats)
+
+
+def run_pbk(ledger: ShadowLedger, src, asof: date, now: datetime, have: Optional[Dict] = None) -> Dict:
+    """Ek AH PBK — geri çekilme dönüşü + SEC büyüme şartı + SPY rejimi BULL → PENDING; elenenler nedeniyle SKIPPED.
+
+    Düzen GRW ile aynı: rejim BULL değilken SEC'e gidilmez (NOT_BULL); Finviz, SPY barı ya da SEC yoksa ``deferred``.
+    ``have``: aynı koşuda DIP'in indirdiği barlar (yeniden indirilmez).
+    """
+    p = rules.PARAMS_PBK
+    err = _lock(ledger, "PBK", rules.PARAMS_PBK_SHA256, asof)
+    if err:
+        return err
+    res = src.pbk_hits(asof, have)
+    stats = dict(res.get("stats") or {})
+    if stats.get("error"):
+        return dict(deferred=stats.pop("error"), **stats)
+    hits = sorted(res.get("hits") or [], key=lambda h: -float(h.get("key") or 0))
+    if not hits:
+        return dict(hits=0, added=0, **stats)
+    reg = _regime_on(src.fetch_bars({"SPY", "^VIX"}, asof - timedelta(days=400), asof), "SPY", asof)
+    if reg is None:
+        return dict(hits=len(hits), deferred="SPY_BAR_MISSING", **stats)
+    regime = str(reg.get("regime", "UNKNOWN")).upper()
+    busy = {t["ticker"] for t in ledger.trades("PBK", statuses=("PENDING", "OPEN"))}
+    rows, counts, deferred = [], {}, None
+    for h in hits:
+        why, g = None, {}
+        if regime != p["buy_regime"]:
+            why = "NOT_BULL"
+        elif h["ticker"] in busy:
+            why = "TICKER_BUSY"
+        else:
+            try:
+                g = src.growth_check(h["ticker"], asof)
+            except Exception as e:                        # SEC'e ulaşılamadı → yanlış "veri yok" yazma, ertele
+                logger.warning("PBK growth check failed for %s: %s", h["ticker"], e)
+                deferred = "SEC_UNAVAILABLE"
+                break
+            if not g.get("known"):
+                why = "NO_GROWTH_DATA"
+            elif not g.get("ok"):
+                why = "GROWTH_FAIL"
+        rows.append(dict(
+            strategy="PBK", ticker=h["ticker"], event_date=asof.isoformat(), signal_date=asof.isoformat(),
+            decided_at=_utc_iso(now), key=float(h.get("key") or 0), status="SKIPPED" if why else "PENDING",
+            reason=why, late_decision=_late(now, asof), warmup=0,
+            details=dict(regime=regime, cap=float(h["cap"]), close=float(h["close"]), signal_low=float(h["low"]),
+                         ret_12m=float(h.get("key") or 0), growth=g or None)))
+        if not why:
+            busy.add(h["ticker"])
+        counts[why or "PENDING"] = counts.get(why or "PENDING", 0) + 1
+    out = dict(hits=len(hits), regime=regime, added=ledger.add_trades(rows), **stats, **counts)
+    if deferred:
+        out["deferred"] = deferred
+    return out
+
+
 def run_grw_reading(ledger: ShadowLedger, src, asof: date, now: datetime, deadline: float = None) -> Optional[Dict]:
     """Ek Y: bu seansın PENDING GRW kayıtlarına okuma notu (AL / ATLA). Kuralı DEĞİŞTİRMEZ, yalnız kayda yazar.
 
@@ -686,9 +819,11 @@ def update_trades(ledger: ShadowLedger, src, asof: date) -> Dict:
         if frame is None:
             counts["pending"] += 1
             continue
-        grw = t["strategy"] in rules.GRW_FAMILY           # çıkışı SMA50'ye bağlı → kendi planı (Ek W / AE / AF)
-        plan = (rules.grw_plan(frame, date.fromisoformat(t["signal_date"])) if grw
-                else rules.plan_trade(frame, date.fromisoformat(t["signal_date"]), t["strategy"]))
+        grw = t["strategy"] in rules.GRW_FAMILY           # çıkışı SMA50'ye bağlı → kendi planı (Ek W / AE / AF / AH)
+        dip = t["strategy"] == "DIP"                      # Ek AH: çıkış kapanış > SMA5 ya da 10. seans; kıyas SPY
+        sig_day = date.fromisoformat(t["signal_date"])
+        plan = (rules.grw_plan(frame, sig_day) if grw else rules.dip_plan(frame, sig_day) if dip
+                else rules.plan_trade(frame, sig_day, t["strategy"]))
         if plan["status"] == "PENDING":
             counts["pending"] += 1
             continue
@@ -717,10 +852,11 @@ def update_trades(ledger: ShadowLedger, src, asof: date) -> Dict:
             upd.update(status="CLOSED", exit_date=plan["exit_day"].isoformat(),
                        exit_price=round(plan["exit_price"], 4), exit_reason=plan["exit_reason"],
                        net_pct=round(plan["ret_pct"] - (rules.FAMILY_PARAMS[t["strategy"]]["cost_pct"] if grw
+                                                        else rules.PARAMS_DIP["cost_pct"] if dip
                                                         else rules.C["cost_pct"]), 4),
                        iwm_ret=(_index_ret(spy, plan["entry_day"], plan["exit_day"],
                                            "Open" if plan["at_open"] else "Close")
-                                if grw else _iwm_ret(iwm, plan["entry_day"], plan["exit_day"])))
+                                if grw or dip else _iwm_ret(iwm, plan["entry_day"], plan["exit_day"])))
             counts["closed"] += 1
         else:
             upd.update(status="OPEN")
@@ -786,7 +922,7 @@ def build_report(ledger: ShadowLedger, src, asof: date) -> Dict:
         dg = date.fromisoformat(grw_start)
         strategies["GRW"] = strategy_report("GRW", trades, rules.sessions_between(dg, asof), dg, asof,
                                             _buy_hold(src, "SPY", dg, asof))
-    for name in ("GRWA", "SML", "THR"):                   # Ek AE / Ek AF: GRW ailesinin gölge rakipleri; kıyas SPY
+    for name in ("GRWA", "SML", "THR", "PBK", "DIP"):     # Ek AE / AF / AH: yalnız gölgedeki kurallar; kıyas SPY
         s0 = ledger.get_meta(f"{name.lower()}_live_start")
         if s0:
             da = date.fromisoformat(s0)
@@ -836,7 +972,7 @@ def _run_issues(lr: Dict) -> List[str]:
     for k in ("error", "universe_error", "report_error"):
         if lr.get(k):
             issues.append(f"{k}: {lr[k]}")
-    for k in ("H6", "H6S", "H6SR", "H5", "H4", "MOM", "GRW", "GRWA", "SML", "THR", "update"):
+    for k in ("H6", "H6S", "H6SR", "H5", "H4", "MOM", "GRW", "GRWA", "SML", "THR", "DIP", "PBK", "update"):
         v = lr.get(k)
         if v is None:
             issues.append(f"{k}: MISSING")
@@ -873,7 +1009,7 @@ def run_health(ledger: ShadowLedger, now: Optional[datetime] = None) -> Dict:
         # Zamanında = seansın ilk koşusu açılıştan önce VE o seansın hiçbir kararı geç yazılmadı.
         # Yedek koşu (ör. eksik kalan bir adım için) sonradan geç bir karar yazdıysa GEÇ sayılır.
         decided = datetime.fromisoformat(str(first).replace("Z", "+00:00"))
-        late = any(t.get("late_decision") and t.get("signal_date") == last.isoformat() for t in ledger.trades())
+        late = ledger.late_count(last.isoformat()) > 0    # tek sayım sorgusu (defterin tamamı okunmaz)
         on_time = decided <= _entry_open(last) and not late
     return dict(
         expected_asof=expected.isoformat(),
@@ -974,6 +1110,23 @@ def run_shadow_daily(now: Optional[datetime] = None, ledger: Optional[ShadowLedg
     except Exception as e:
         logger.exception("Shadow wide failed")
         out.update({k: dict(error=str(e)) for k, _ in WIDE_KINDS})
+    # Ek AH: zayıflığı alan iki kural. Kendi sorguları ve indirmeleri var → süre bütçesi yetmiyorsa ertelenir
+    # (sağlık "eksik" → yedek tetikleyici açılıştan önce tamamlar); diğer kuralların zamanlaması değişmez.
+    weak_bars: Dict = {}
+    for name, need, fn in (("DIP", DIP_STEP_BUDGET_S, lambda: run_dip(ledger, src, asof, now)),
+                           ("PBK", PBK_STEP_BUDGET_S, lambda: run_pbk(ledger, src, asof, now, weak_bars))):
+        t0 = _time.monotonic()
+        if t0 + need > deadline:
+            out[name] = dict(deferred="TIME_BUDGET")
+            continue
+        try:
+            r = fn()
+            weak_bars.update(r.pop("_bars", None) or {})
+            out[name] = dict(r, elapsed_s=round(_time.monotonic() - t0, 1))
+        except Exception as e:
+            logger.exception("Shadow %s failed", name)
+            out[name] = dict(error=str(e))
+    weak_bars.clear()
     try:                                  # Ek Y: okuma notu (yalnız kayıt; sağlık kontrolüne girmez)
         out["GRW_READ"] = run_grw_reading(ledger, src, asof, now, deadline=deadline)
     except Exception as e:
@@ -993,5 +1146,6 @@ def run_shadow_daily(now: Optional[datetime] = None, ledger: Optional[ShadowLedg
     except Exception as e:
         logger.exception("Shadow report failed")
         out["report_error"] = str(e)
+    out["elapsed_s"] = round(_time.monotonic() - (deadline - time_budget_s), 1)
     ledger.set_meta("last_run", out)
     return out

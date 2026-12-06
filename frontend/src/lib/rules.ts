@@ -33,6 +33,12 @@ export const RULES: Record<string, Rule> = {
         buys: "Ertesi açılışta; yalnız piyasa yükselişteyken.",
         sells: SAME_EXIT, past: "−%6 / −%8",
     },
+    PBK: {
+        short: "Geri çekilme dönüşü", family: "Büyüyen şirket",
+        finds: "Satışı büyüyen şirket (en az 300 milyon $) yükselen eğilimde. Zirvesinden en az %8 geri çekilip 50 günlük ortalamasına yaklaştı, sonra normalden yüksek hacimle bir önceki günün en yükseğinin üstünde kapandı.",
+        buys: "Ertesi açılışta; yalnız piyasa yükselişteyken.",
+        sells: SAME_EXIT, past: "−%16 / +%23",
+    },
     H6: {
         short: "Sade kırılım", family: "Sade kırılım (küçük ve orta şirket)", hold: 8,
         finds: "Küçük ya da orta şirket sıkıştıktan sonra hacimle zirvesini kırdı. Büyüme ve piyasa şartı yok.",
@@ -71,6 +77,14 @@ export const RULES: Record<string, Rule> = {
         sells: "Ay sonunda sırası 20'nin altına düşerse ya da 200 günlük ortalamanın altına inerse ertesi açılışta. Stop yok.",
         past: "+%301 / +%22, düşüş −%71",
     },
+    DIP: {
+        short: "Panik dibi", family: "Düşeni alan (dev şirket)", hold: 10,
+        finds: "Dev şirket (en az 10 milyar $) uzun vadede yükselişte (200 günlük ortalamasının üstünde) ama son günlerde sert satıldı (2 günlük RSI 5'in altında).",
+        buys: "Ertesi açılışta, her piyasada. Büyüme şartı yok.",
+        sells: "Kapanış 5 günlük ortalamanın üstüne çıktığı gün, o kapanışta; en geç 10. seansın kapanışında. Stop: alışın %15 altı.",
+        past: "−%60 / −%100 (kazanç emir ücretini karşılamadı)",
+    },
 };
-export const RULE_ORDER = ["GRW", "GRWA", "THR", "SML", "H6", "H6S", "H6SR", "H5", "H4", "MOM"];
+// Güçleneni alan kurallar önce; zayıflayanı alan iki kural (PBK, DIP) 6 Aralık 2026'da eklendi (Ek AH).
+export const RULE_ORDER = ["GRW", "GRWA", "THR", "SML", "PBK", "H6", "H6S", "H6SR", "H5", "H4", "MOM", "DIP"];
 export const ruleName = (code: string) => RULES[code]?.short ?? code;

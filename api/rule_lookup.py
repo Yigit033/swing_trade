@@ -1,7 +1,8 @@
-"""Hisse Sorgula: bir hisseyi gölgedeki 10 kurala sor. Yalnız okur — deftere kayıt YAZMAZ, işlem açmaz.
+"""Hisse Sorgula: bir hisseyi gölgedeki 12 kurala sor. Yalnız okur — deftere kayıt YAZMAZ, işlem açmaz.
 
 Her kural gece koşusundaki AYNI fonksiyonlarla değerlendirilir:
   kırılım → ``SmallCapSignals.check_vce_breakout``      sıçrama → ``rules.check_thrust``
+  geri çekilme dönüşü → ``rules.pullback_facts``         panik dibi → ``rules.dip_facts``
   boyut   → ``rules.grw_pool`` / ``pool_member`` / ``mom_facts``
   büyüme  → ``sources.growth_check`` (SEC)              piyasa  → ``runner._regime_on`` (SPY) / ``_small_cap_regime`` (IWM)
 
@@ -27,7 +28,7 @@ logger = logging.getLogger(__name__)
 
 LIVE_BARS = 126          # gece taraması 6 aylık barla çalışır; kırılım ve sıçrama aynı pencereyle sorulur
 HISTORY_DAYS = 420       # 12 aylık getiri, 200 günlük ortalama ve MOM skoru için
-ORDER = ("GRW", "GRWA", "THR", "SML", "H6", "H6S", "H6SR", "H5", "H4", "MOM")
+ORDER = ("GRW", "GRWA", "THR", "SML", "PBK", "H6", "H6S", "H6SR", "H5", "H4", "MOM", "DIP")
 
 _FILTER_TR = {
     "price": "fiyat eski kuralların aralığında değil",
@@ -89,6 +90,28 @@ def _thrust_detail(live: pd.DataFrame) -> str:
             f"kapanış ${c.iloc[-1]:.2f} / 20 günlük zirve ${top:.2f}")
 
 
+def _pullback_detail(pb: Dict, vce: bool, thr: bool) -> str:
+    """Geri çekilme dönüşü: hangi parça tutmadı, rakamlarıyla (``rules.pullback_facts``)."""
+    if pb.get("short_history"):
+        return "bir yıllık fiyat geçmişi yok"
+    if vce or thr:
+        return "aynı gün kırılım ya da sıçrama kuralı tetiklendi; geri çekilme sayılmaz"
+    if not pb["uptrend"]:
+        return (f"yükselen eğilim yok: kapanış ${pb['close']:.2f}, 50 günlük ortalama ${pb['sma50']:.2f}, "
+                f"200 günlük ortalama ${pb['sma200']:.2f} (kapanış ve 50 günlük, 200 günlüğün üstünde olmalı; "
+                f"50 günlük yükseliyor olmalı)")
+    if not pb["near_high"]:
+        return f"bir yıllık zirvesinin (${pb['high252']:.2f}) %25'inden fazla altında"
+    if not pb["pulled_back"]:
+        return (f"yeterli geri çekilme yok: son 5 günün dibi ${pb['low5']:.2f}; 20 günlük zirvenin "
+                f"(${pb['prior20_high']:.2f}) en az %8 altına ve 50 günlük ortalamanın (${pb['sma50']:.2f}) yakınına inmeli")
+    if not pb["reversal"]:
+        return (f"dönüş günü değil: kapanış ${pb['close']:.2f}, dünkü en yüksek ${pb['prev_high']:.2f}, "
+                f"hacim normalin {pb['rvol']:.1f} katı (en az 1 gerekir)")
+    return (f"eğilim yukarı; son 5 günün dibi ${pb['low5']:.2f} (20 günlük zirve ${pb['prior20_high']:.2f}); bugün dünkü "
+            f"en yükseğin (${pb['prev_high']:.2f}) üstünde kapandı, hacim normalin {pb['rvol']:.1f} katı")
+
+
 def _last_signal(live: pd.DataFrame, fn, lookback: int = 10) -> Optional[str]:
     """Son ``lookback`` seansta (bugün hariç) ``fn`` sinyali verdiği en yeni gün. Kural yalnız sinyalin ertesi
     açılışında alır; geçmiş sinyal alım demek değildir, yalnız bilgi."""
@@ -133,7 +156,7 @@ def _regime_step(regime: Optional[str], index: str) -> Dict:
 def evaluate(ticker: str, asof: date, bars: pd.DataFrame, shares: Optional[float], growth: Optional[Dict],
              spy: Optional[str], iwm: Optional[str], earnings: Optional[List[Dict]],
              old_filters: Optional[Dict], ledger_rows: List[Dict]) -> Dict:
-    """Tek hisse, ``asof`` seansı itibarıyla 10 kural. ``bars``: Date/Open/High/Low/Close/Volume, son barı ``asof``.
+    """Tek hisse, ``asof`` seansı itibarıyla 12 kural. ``bars``: Date/Open/High/Low/Close/Volume, son barı ``asof``.
 
     ``growth``: ``sources.growth_check`` çıktısı (None = SEC'e ulaşılamadı). ``earnings``: ``sources.earnings_rows``
     (None = alınamadı). ``old_filters``: {ok, failed} eski kuralların sert filtreleri (None = hesaplanamadı).
@@ -184,6 +207,18 @@ def evaluate(ticker: str, asof: date, bars: pd.DataFrame, shares: Optional[float
     add("GRWA", [s_big, s_vce, s_grow], stop)
     add("THR", [s_any, s_thr, s_grow, s_spy], stop)
     add("SML", [s_small, s_vce, s_grow, s_spy], stop)
+
+    # Geri çekilme dönüşü (Ek AH PBK): aynı büyüme ve piyasa şartı; tetik 13 aylık barla ölçülür
+    pb = rules.pullback_facts(bars)
+    pbk = (not vce) and (not thr) and bool(pb["ok"])
+
+    def _pbk_on(d):
+        tail = d.tail(LIVE_BARS).reset_index(drop=True)
+        return rules.check_pullback(d) and not sig.check_vce_breakout(tail)[0] and not rules.check_thrust(tail)
+    past_pbk = None if pbk else _last_signal(bars, _pbk_on)
+    s_pbk = _step("Bugün yükselen eğilimde geri çekilme dönüşü", None if pb.get("short_history") else pbk,
+                  _pullback_detail(pb, vce, thr) + (gone.format(past_pbk) if past_pbk else ""))
+    add("PBK", [s_any, s_pbk, s_grow, s_spy], stop)
 
     # Sade kırılım ailesi: eski kuralların sert filtreleri + aynı kırılım
     if old_filters is None:
@@ -270,11 +305,29 @@ def evaluate(ticker: str, asof: date, bars: pd.DataFrame, shares: Optional[float
         add("MOM", steps, "Aday: ay sonunda ~860 dev şirket arasında ilk 10'a girerse ve piyasa yükselişteyse alınır. "
                           "Sırası tek hisseden hesaplanamaz." if v == "BUY" else "", verdict="INFO" if v == "BUY" else v)
 
+    # Panik dibi (Ek AH DIP): dev şirket, yükselen eğilimde sert satış; piyasa ve büyüme şartı yok
+    dp = rules.dip_facts(bars)
+    ok_l, _fl = rules.grw_pool(bars, cap, rules.PARAMS_DIP)
+    past_dip = None if dp["ok"] else _last_signal(bars, rules.check_dip)
+    if dp.get("short_history"):
+        steps = [_step("Dev ve likit şirket (en az 10 milyar $)", bool(ok_l) if cap else None, liq),
+                 _step("200 günlük ortalamasının üstünde", None, "200 seanslık fiyat geçmişi yok")]
+    else:
+        steps = [_step("Dev ve likit şirket (en az 10 milyar $)", bool(ok_l) if cap else None, liq),
+                 _step("200 günlük ortalamasının üstünde", dp["above_trend"],
+                       f"kapanış ${dp['close']:.2f}, ortalama ${dp['sma200']:.2f}"),
+                 _step("Son günlerde sert satıldı (2 günlük RSI 5'in altında)", dp["oversold"],
+                       f"2 günlük RSI {dp['rsi2']:.1f}" + (gone.format(past_dip) if past_dip else "")),
+                 _step("50 günlük ortalamanın en çok %5 altında", dp["near_mid"],
+                       f"kapanış ${dp['close']:.2f}, 50 günlük ortalama ${dp['sma50']:.2f}")]
+    add("DIP", steps, "Alınırsa stop: alışın %15 altı. Kapanış 5 günlük ortalamanın üstüne çıktığı gün satılır; "
+                      "en geç 10. seansın kapanışında.")
+
     rows = [out[k] for k in ORDER]
     recent = sorted(ledger_rows, key=lambda r: (str(r.get("signal_date") or ""), r.get("id") or 0), reverse=True)[:8]
     return dict(
         ticker=ticker, asof=asof.isoformat(), bar_date=last_bar.isoformat(), close=close, cap=cap, ret_12m=ret_12m,
-        past_signals=dict(breakout=past_vce, thrust=past_thr),
+        past_signals=dict(breakout=past_vce, thrust=past_thr, pullback=past_pbk, dip=past_dip),
         spy=spy, iwm=iwm, rules=rows, buys=[r["code"] for r in rows if r["verdict"] == "BUY"],
         ledger=[{k: r.get(k) for k in ("strategy", "signal_date", "status", "reason", "entry_date", "entry_price",
                                        "exit_date", "net_pct")} for r in recent],

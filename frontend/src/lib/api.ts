@@ -481,7 +481,7 @@ export interface RuleLookup {
     iwm?: string | null;
     rules?: RuleResult[];
     buys?: string[];
-    past_signals?: { breakout?: string | null; thrust?: string | null };
+    past_signals?: { breakout?: string | null; thrust?: string | null; pullback?: string | null; dip?: string | null };
     ledger?: { strategy: string; signal_date: string; status: string; reason?: string | null; entry_date?: string | null;
                entry_price?: number | null; exit_date?: string | null; net_pct?: number | null }[];
 }
@@ -902,6 +902,9 @@ export type ShadowData = {
     h4_observation_start: string | null;
     trades: ShadowTrade[];
     total_trades: number;
+    /** Defterin tamamı: {kural: {durum: adet}}. ``trades`` her kuraldan yalnız en yeni ``per_rule`` kaydı taşır. */
+    totals?: Record<string, Record<string, number>>;
+    per_rule?: number;
 };
 
 export const getShadow = () =>

@@ -132,6 +132,38 @@ class ShadowLedger:
                        [row[c] for c in cols])
         return bool(n)
 
+    def add_trades(self, rows: List[Dict]) -> int:
+        """Toplu ekleme, tek bağlantı (DIP bir günde onlarca kayıt yazar; satır başına bağlantı Supabase'de yavaş).
+        ``add_trade`` ile aynı idempotent kural. Dönüş: gerçekten eklenen satır sayısı."""
+        if not rows:
+            return 0
+        p, n = self.ph, 0
+        conn = self._conn()
+        try:
+            cur = conn.cursor()
+            for row in rows:
+                row = dict(row)
+                row.setdefault("updated_at", _now())
+                if isinstance(row.get("details"), (dict, list)):
+                    row["details"] = json.dumps(row["details"], default=str)
+                cols = [c for c in TRADE_COLUMNS if c in row]
+                cur.execute(f"INSERT INTO shadow_trades ({', '.join(cols)}) VALUES ({', '.join([p] * len(cols))}) "
+                            f"ON CONFLICT (strategy, ticker, event_date) DO NOTHING", [row[c] for c in cols])
+                n += max(cur.rowcount, 0)
+            conn.commit()
+        except Exception:
+            conn.rollback()
+            raise
+        finally:
+            conn.close()
+        return n
+
+    def late_count(self, signal_date: str) -> int:
+        """O seansın geç yazılmış karar sayısı (sağlık özeti; bütün defteri okumadan)."""
+        rows = self._exec(f"SELECT COUNT(*) AS n FROM shadow_trades WHERE signal_date = {self.ph} AND late_decision = 1",
+                          (signal_date,), fetch=True)
+        return int(rows[0]["n"]) if rows else 0
+
     def update_trade(self, trade_id: int, updates: Dict) -> None:
         updates = dict(updates, updated_at=_now())
         if isinstance(updates.get("details"), (dict, list)):

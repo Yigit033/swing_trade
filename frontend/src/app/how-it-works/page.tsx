@@ -61,8 +61,8 @@ const PAGES: [string, [string, string, string][]][] = [
         ["/performance", "Performans", "Hesapların kâr/zararı, sekme sekme: ana kural, sıçrama, eski kurallar."],
     ]],
     ["İzleme ve araçlar", [
-        ["/shadow", "Gölge Sinyaller", "İşlem açmadan kâğıt üstünde izlenen 10 kural. Her kuralın ne aradığı, hangi hisseyi ne zaman bulduğu, ne zaman alıp sattığı burada."],
-        ["/lookup", "Hisse Sorgula", "Duyduğunuz bir hisseyi yazın: gölgedeki 10 kural ve eski kurallar o hisse için AL diyor mu, hangi şart tutmuyor. Kayıt yazmaz."],
+        ["/shadow", "Gölge Sinyaller", "İşlem açmadan kâğıt üstünde izlenen 12 kural (10'u güçlenen hisseyi, 2'si düşeni alır). Her kuralın ne aradığı, hangi hisseyi ne zaman bulduğu, ne zaman alıp sattığı burada."],
+        ["/lookup", "Hisse Sorgula", "Duyduğunuz bir hisseyi yazın: gölgedeki 12 kural ve eski kurallar o hisse için AL diyor mu, hangi şart tutmuyor. Kayıt yazmaz."],
         ["/charts", "Grafikler", "Tek bir hissenin grafiği."],
         ["/chat", "Yapay Zekâ", "Yapay zekâ ile haftalık performans özeti ve sinyal testi. Karar vermez."],
         ["/settings", "Ayarlar", "Otomatik tarama açık/kapalı ve eski kuralların ayarları. Ana kuralın ve sıçrama hesabının ayarı yoktur; kuralları sabittir."],

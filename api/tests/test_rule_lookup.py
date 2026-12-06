@@ -1,4 +1,4 @@
-"""Hisse Sorgula — bir hisseyi gölgedeki 10 kurala sorma (api/rule_lookup). Yalnız okur; ağ yok (saf ``evaluate``)."""
+"""Hisse Sorgula — bir hisseyi gölgedeki 12 kurala sorma (api/rule_lookup). Yalnız okur; ağ yok (saf ``evaluate``)."""
 from datetime import date, timedelta
 
 import numpy as np
@@ -187,3 +187,54 @@ def test_endpoint_helper_reuses_the_old_rule_filter_result_and_survives_failures
     lk._attach_rule_verdicts(results)
     assert results[0]["rules"] == dict(ticker="OK", buys=[]) and "error" in results[1]["rules"]
     assert seen == [("OK", dict(ok=True, failed=None)), ("BAD", None)]
+
+
+def _from_closes(closes, last_vol=None):
+    """Kapanış dizisinden, son barı ASOF olan seri (Ek AH kuralları 13 aylık geçmişle sorulur)."""
+    b = _bars("flat", n=len(closes))
+    c = np.asarray(closes, dtype=float)
+    pc = np.r_[c[0], c[:-1]]
+    b["Close"], b["Open"] = c, pc
+    b["High"], b["Low"] = np.maximum(c, pc) * 1.002, np.minimum(c, pc) * 0.998
+    b["Volume"] = 2_000_000.0
+    if last_vol:
+        b.loc[b.index[-1], "Volume"] = last_vol
+    return b
+
+
+def _ask(bars, shares, spy="BULL"):
+    out = rl.evaluate("TST", ASOF, bars, shares, GROW, spy, "BULL", [], dict(ok=True, failed=None), [])
+    return out, {r["code"]: r for r in out["rules"]}
+
+
+def test_pullback_reversal_is_a_buy_only_for_a_growing_company_in_a_rising_market():
+    up = 20 * 1.004 ** np.arange(295)
+    down = up[-1] * np.cumprod([0.975] * 4)                                      # dört gün geri çekilme
+    pull = np.r_[up, down, down[-1] * 1.04]                                      # hacimli dönüş günü
+    out, r = _ask(_from_closes(pull, last_vol=4e6), 100e6)
+    assert r["PBK"]["verdict"] == "BUY" and out["buys"] == ["PBK"] and [s["ok"] for s in r["PBK"]["steps"]] == [True] * 4
+    assert "dünkü en yükseğin" in r["PBK"]["steps"][1]["detail"] and r["GRW"]["verdict"] == "NO"
+    _, r = _ask(_from_closes(pull, last_vol=4e6), 100e6, spy="CAUTION")
+    assert r["PBK"]["verdict"] == "NO" and r["PBK"]["steps"][3]["ok"] is False   # piyasa şartı
+    _, r = _ask(_from_closes(pull[:-1]), 100e6)                                  # dönüş günü henüz gelmedi
+    assert r["PBK"]["verdict"] == "NO" and "dönüş günü değil" in r["PBK"]["steps"][1]["detail"]
+    out, r = _ask(_from_closes(np.r_[pull, pull[-1] * 1.001]), 100e6)            # dönüş dündü → alış günü geçti
+    assert r["PBK"]["verdict"] == "NO" and out["past_signals"]["pullback"] == "2026-12-03"
+    assert "son 10 seansta sinyal: 2026-12-03" in r["PBK"]["steps"][1]["detail"]
+    _, r = _ask(_from_closes(pull[-200:], last_vol=4e6), 100e6)                  # bir yıllık geçmiş yok → bilinmiyor
+    assert r["PBK"]["verdict"] == "UNKNOWN" and r["PBK"]["steps"][1]["ok"] is None
+
+
+def test_panic_dip_is_a_buy_for_a_giant_company_in_any_market_and_expires_the_next_day():
+    up = 40 * 1.003 ** np.arange(297)
+    dip = np.r_[up, up[-1] * np.cumprod([0.988] * 3)]                            # üç gün sert satış, eğilim yukarı
+    out, r = _ask(_from_closes(dip), 500e6, spy="BEAR")                          # ~48 milyar $; piyasa şartı aranmaz
+    assert r["DIP"]["verdict"] == "BUY" and "DIP" in out["buys"] and [s["ok"] for s in r["DIP"]["steps"]] == [True] * 4
+    assert "2 günlük RSI" in r["DIP"]["steps"][2]["detail"] and "%15" in r["DIP"]["note"]
+    _, r = _ask(_from_closes(dip), 10e6)                                         # ~1 milyar $: dev şirket değil
+    assert r["DIP"]["verdict"] == "NO" and r["DIP"]["steps"][0]["ok"] is False
+    out, r = _ask(_from_closes(np.r_[dip, dip[-1] * 1.02]), 500e6)               # ertesi gün toparladı → sinyal dündü
+    assert r["DIP"]["verdict"] == "NO" and out["past_signals"]["dip"] == "2026-12-03"
+    assert "son 10 seansta sinyal: 2026-12-03" in r["DIP"]["steps"][2]["detail"]
+    _, r = _ask(_from_closes(dip[-150:]), 500e6)                                 # 200 seanslık geçmiş yok
+    assert r["DIP"]["verdict"] == "UNKNOWN"

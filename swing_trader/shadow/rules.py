@@ -113,8 +113,31 @@ PARAMS_THR: Dict = dict(PARAMS_GRW, base="GRW", pool="G|S", trigger="rules.check
                         cap_min=3e8, cost_pct=0.50)
 PARAMS_THR_SHA256 = hashlib.sha256(json.dumps(PARAMS_THR, sort_keys=True, default=list).encode()).hexdigest()
 
+# Ek AH — gölgede "zayıflığı alan" iki kural (geçmiş sınavda ikisi de KALDI; kullanıcı kararıyla yalnız ileri kayıt).
+# PBK: yükselen eğilimde 50 günlük ortalamaya geri çekilme + dönüş günü (Ek AF tetiği, lab/wide_rules.pullback_mask);
+# büyüme, piyasa şartı, giriş, stop ve çıkış GRW ile aynı. Ayrı kilit.
+PARAMS_PBK: Dict = dict(PARAMS_GRW, base="GRW", pool="G|S", trigger="rules.check_pullback",
+                        excludes="check_vce_breakout|check_thrust",
+                        pbk_near_high=0.75, pbk_high_days=252, pbk_drop=0.92, pbk_drop_look=20, pbk_low_days=5,
+                        pbk_near_sma=1.03, pbk_slope=10, pbk_sma_fast=50, pbk_sma_slow=200, pbk_vol_days=50,
+                        cap_min=3e8, cost_pct=0.50)
+PARAMS_PBK_SHA256 = hashlib.sha256(json.dumps(PARAMS_PBK, sort_keys=True, default=list).encode()).hexdigest()
+# DIP: büyük ve likit hisselerde panik dibi (Ek T DIP = Ek §2 H2 kuralı, lab/challengers.h2 ile birebir). Piyasa ve
+# büyüme şartı yok; çıkış kapanış > SMA5 ya da 10. seans; felaket stop'u giriş × 0,85. Ayrı kilit.
+PARAMS_DIP: Dict = dict(
+    pool="L", price_min=7.0, avgvol63_min=300_000, avgvol63_window=63, avgvol63_min_periods=40,
+    dv20_min=5e6, dv20_window=20, dv20_min_periods=15, cap_min=1e10,
+    trigger="rules.check_dip", rsi_n=2, rsi_max=5.0, sma_trend=200, sma_mid=50, sma_mid_floor=0.95,
+    buy_regime=None, regime_index="SPY", entry="next_session_open",
+    exit="first_close_above_sma_at_that_close", exit_sma=5, max_sessions=10, stop_frac=0.85,
+    rank_key="rsi2_ascending", frac=0.10, universe_refresh_days=7, universe_stale_days=21,
+    cost_pct=0.10, fee_per_order=1.5, min_closed=150, min_months=24, max_months=36,
+)
+PARAMS_DIP_SHA256 = hashlib.sha256(json.dumps(PARAMS_DIP, sort_keys=True, default=list).encode()).hexdigest()
+
 # Çıkışı SMA50'ye bağlı, ``grw_plan`` ile yürüyen kayıtlar → kilitleri (maliyet buradan okunur).
-FAMILY_PARAMS: Dict[str, Dict] = dict(GRW=PARAMS_GRW, GRWA=PARAMS_GRWA, SML=PARAMS_SML, THR=PARAMS_THR)
+FAMILY_PARAMS: Dict[str, Dict] = dict(GRW=PARAMS_GRW, GRWA=PARAMS_GRWA, SML=PARAMS_SML, THR=PARAMS_THR,
+                                      PBK=PARAMS_PBK)
 GRW_FAMILY = tuple(FAMILY_PARAMS)
 
 # Strateji → (ATR stop katı, en çok seans). None stop = stop yok.
@@ -480,6 +503,131 @@ def check_thrust(df: pd.DataFrame) -> bool:
                 and c[-1] >= (h[-1] + l[-1]) / 2
                 and c[-1] > h[-p["thr_look"] - 1:-1].max()
                 and c[-1] > c[-p["thr_sma"]:].mean())
+
+
+def pullback_facts(df: pd.DataFrame) -> Dict:
+    """Ek AH PBK tetiği, çerçevenin SON barında (lab/wide_rules.pullback_mask ile birebir) + ekran için rakamlar.
+
+    ``ok`` = dört parçanın hepsi: ``uptrend`` (Close > SMA200, SMA50 > SMA200, SMA50 10 seans öncesinden yüksek),
+    ``near_high`` (Close ≥ 0,75 × 252 seans zirvesi), ``pulled_back`` (son 5 seansın dibi ≤ 0,92 × önceki 20 seansın
+    zirvesi VE ≤ 1,03 × SMA50), ``reversal`` (Close > dünkü High, Close > dünkü Close, Close > SMA50, hacim ≥ 50 seans
+    ortalaması). 252 seanstan kısa ya da NaN'lı pencere → ``ok`` False (lab: rolling NaN → False).
+    """
+    p = PARAMS_PBK
+    n = p["pbk_high_days"]
+    out: Dict = dict(ok=False, uptrend=False, near_high=False, pulled_back=False, reversal=False)
+    if df is None or len(df) < n:
+        return dict(out, short_history=True)
+    h, l, c, v = (df[k].to_numpy(dtype=float)[-n:] for k in ("High", "Low", "Close", "Volume"))
+    fast, slow, slope = p["pbk_sma_fast"], p["pbk_sma_slow"], p["pbk_slope"]
+    need = (np.isfinite(h).all() and np.isfinite(c[-slow:]).all() and np.isfinite(l[-p["pbk_low_days"]:]).all()
+            and np.isfinite(v[-p["pbk_vol_days"]:]).all())
+    if not need:
+        return dict(out, short_history=True)
+    s50, s200 = float(c[-fast:].mean()), float(c[-slow:].mean())
+    s50_prev = float(c[-fast - slope:-slope].mean())
+    high252 = float(h.max())
+    low5 = float(l[-p["pbk_low_days"]:].min())
+    prior20 = float(h[-p["pbk_drop_look"] - 1:-1].max())
+    vol50 = float(v[-p["pbk_vol_days"]:].mean())
+    out.update(
+        uptrend=bool(c[-1] > s200 and s50 > s200 and s50 > s50_prev),
+        near_high=bool(c[-1] >= p["pbk_near_high"] * high252),
+        pulled_back=bool(low5 <= p["pbk_drop"] * prior20 and low5 <= p["pbk_near_sma"] * s50),
+        reversal=bool(c[-1] > h[-2] and c[-1] > c[-2] and c[-1] > s50 and v[-1] >= vol50),
+        close=float(c[-1]), sma50=s50, sma200=s200, sma50_prev=s50_prev, high252=high252, low5=low5,
+        prior20_high=prior20, prev_high=float(h[-2]), prev_close=float(c[-2]),
+        rvol=float(v[-1] / vol50) if vol50 > 0 else float("nan"))
+    out["ok"] = bool(out["uptrend"] and out["near_high"] and out["pulled_back"] and out["reversal"])
+    return out
+
+
+def check_pullback(df: pd.DataFrame) -> bool:
+    """PBK tetiği son barda tuttu mu (``pullback_facts``)."""
+    return bool(pullback_facts(df)["ok"])
+
+
+def rsi_wilder(close: pd.Series, n: int) -> pd.Series:
+    """lab/challengers.rsi_wilder (tek seri): Wilder ortalaması ``ewm(alpha=1/n, adjust=False, min_periods=n)``;
+    ortalama kayıp 0 ise 100."""
+    d = close.astype(float).diff()
+    up, dn = d.clip(lower=0), (-d).clip(lower=0)
+    au = up.ewm(alpha=1 / n, adjust=False, min_periods=n).mean()
+    ad = dn.ewm(alpha=1 / n, adjust=False, min_periods=n).mean()
+    r = 100 - 100 / (1 + au / ad.replace(0, np.nan))
+    return r.where(ad > 0, 100.0)
+
+
+def dip_facts(df: pd.DataFrame) -> Dict:
+    """Ek AH DIP sinyali, çerçevenin SON barında (lab/challengers.h2 maskesi; havuz şartı ayrı — ``grw_pool`` +
+    ``PARAMS_DIP``): Close > SMA200, RSI(2) < 5, Close > 0,95 × SMA50. Eksik geçmiş → ``ok`` False."""
+    p = PARAMS_DIP
+    out: Dict = dict(ok=False, above_trend=False, oversold=False, near_mid=False)
+    if df is None or len(df) < p["sma_trend"]:
+        return dict(out, short_history=True)
+    c = df["Close"].astype(float).reset_index(drop=True)
+    s200 = float(c.rolling(p["sma_trend"]).mean().iloc[-1])
+    s50 = float(c.rolling(p["sma_mid"]).mean().iloc[-1])
+    r2 = float(rsi_wilder(c, p["rsi_n"]).iloc[-1])
+    close = float(c.iloc[-1])
+    if not (np.isfinite(s200) and np.isfinite(s50) and np.isfinite(r2) and np.isfinite(close)):
+        return dict(out, short_history=True)
+    out.update(above_trend=bool(close > s200), oversold=bool(r2 < p["rsi_max"]),
+               near_mid=bool(close > p["sma_mid_floor"] * s50), close=close, sma200=s200, sma50=s50, rsi2=r2)
+    out["ok"] = bool(out["above_trend"] and out["oversold"] and out["near_mid"])
+    return out
+
+
+def check_dip(df: pd.DataFrame) -> bool:
+    return bool(dip_facts(df)["ok"])
+
+
+def dip_plan(frame: pd.DataFrame, signal_day: date) -> Dict:
+    """DIP: sinyal barı ``signal_day`` → giriş / stop / çıkış (hizalanmış çerçeve; lab/challengers.h2 + walk).
+
+    Giriş t+1 açılışı; felaket stop'u giriş × 0,85. Giriş günü dahil her gün sırayla: Low ≤ stop ise min(Open, stop)
+    (STOP) → Close > SMA5 ise o kapanış (RULE). En geç 10. seansın kapanışı (TIME). Eksik barda beklenir. SMA5 çerçevenin
+    tamamından hesaplanır (giriş öncesi barlar dahil). Dönüş alanları ``plan_trade`` ile aynı (+ ``at_open``).
+    """
+    p = PARAMS_DIP
+    idx = list(frame.index.date)
+    if signal_day not in idx:
+        return dict(status="SKIPPED", reason="NO_SIGNAL_BAR")
+    i = idx.index(signal_day)
+    if i + 1 >= len(idx):
+        return dict(status="PENDING")
+    O, L, Cl = (frame[k].to_numpy(dtype=float) for k in ("Open", "Low", "Close"))
+    S = frame["Close"].astype(float).rolling(p["exit_sma"]).mean().to_numpy()
+    ie = i + 1
+    o = O[ie]
+    if not np.isfinite(o) or o <= 0:
+        return dict(status="SKIPPED", reason="NO_ENTRY_BAR")
+    stop = float(p["stop_frac"] * o)
+    n, hold = len(idx), int(p["max_sessions"])
+    end = min(n, ie + hold)
+    xi, xp, why = None, None, "OPEN"
+    for k in range(ie, end):
+        if not np.isfinite(Cl[k]):
+            continue                                                   # bar yok: bekle
+        if L[k] <= stop:
+            xi, xp, why = k, float(min(O[k], stop)), "STOP"
+            break
+        if np.isfinite(S[k]) and Cl[k] > S[k]:
+            xi, xp, why = k, float(Cl[k]), "RULE"
+            break
+    if xi is None:
+        xi = end - 1
+        while xi > ie and not np.isfinite(Cl[xi]):
+            xi -= 1
+        xp = float(Cl[xi])
+        why = "TIME" if ie + hold <= n else "OPEN"
+    out = dict(atr=None, entry_day=idx[ie], entry_price=float(o), stop=stop, bars=xi - i, exit_reason=why,
+               mark_price=xp, mark_day=idx[xi], ret_pct=100.0 * (xp / o - 1),
+               at_open=bool(why == "STOP" and xp == O[xi] and xi > ie))
+    out["status"] = "OPEN" if why == "OPEN" else "CLOSED"
+    if out["status"] == "CLOSED":
+        out.update(exit_day=idx[xi], exit_price=xp)
+    return out
 
 
 def grw_plan(frame: pd.DataFrame, signal_day: date) -> Dict:

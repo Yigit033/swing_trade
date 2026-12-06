@@ -568,7 +568,7 @@ export default function LookupPage() {
         <div>
             <h1 className="page-title gradient-text">Hisse Sorgula</h1>
             <p className="page-subtitle">
-                Bir hisseyi yazın: gölgedeki 10 kural ve eski kurallar bu hisse için ne diyor, şart şart gösterilir
+                Bir hisseyi yazın: gölgedeki 12 kural ve eski kurallar bu hisse için ne diyor, şart şart gösterilir
             </p>
 
             {/* Input */}
@@ -613,7 +613,7 @@ export default function LookupPage() {
                 </div>
             )}
 
-            {/* Her hisse: önce 10 kuralın kararı, altında eski kuralların ayrıntılı analizi */}
+            {/* Her hisse: önce 12 kuralın kararı, altında eski kuralların ayrıntılı analizi */}
             {ordered.map(r => (
                 <div key={r.ticker} style={{ marginBottom: 26 }}>
                     {r.rules && <RuleVerdicts v={r.rules} />}

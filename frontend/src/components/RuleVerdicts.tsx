@@ -1,5 +1,5 @@
 "use client";
-/** Hisse Sorgula: gölgedeki 10 kural bu hisse için ne diyor (api/rule_lookup.py). Yalnız gösterir. */
+/** Hisse Sorgula: gölgedeki 12 kural bu hisse için ne diyor (api/rule_lookup.py). Yalnız gösterir. */
 import type { RuleLookup, RuleVerdict } from "@/lib/api";
 import { RULES, ruleName } from "@/lib/rules";
 
