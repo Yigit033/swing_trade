@@ -420,6 +420,7 @@ def test_grw_sells_at_next_open_after_close_below_50_day_average():
     days, tape, entry = _grw_tape(after)
     upd, (status, *_r) = evaluate(_grw_trade(entry), tape[tape.Date <= date.fromisoformat(days[57])], .33)
     assert status == 'OPEN' and json.loads(upd['execution_state'])['sell_next'] is True   # 96 < ortalama → yarın sat
+    assert json.loads(upd['execution_state'])['sma'] == 100.04       # satış çizgisi kayıtta (Emirler sayfası gösterir)
     upd, (status, xp, xd, reason, stop) = evaluate(_grw_trade(entry), tape, .33)
     assert (status, xp, stop) == ('TRAILED', 97., 92.) and xd.startswith(days[58])        # ertesi açılış fiyatı
     assert xd.endswith('13:30:00Z') and 'partial_exit_price' not in upd

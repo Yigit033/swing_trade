@@ -54,7 +54,8 @@ const FIND: [string, string][] = [
 const PAGES: [string, [string, string, string][]][] = [
     ["Her gün baktıkların", [
         ["/", "Ana Sayfa", "Otomatik işler çalıştı mı, piyasa durumu, gece taramasının bulduğu hisseler, üç hesabın özeti ve eldeki hisseler."],
-        ["/orders", "Midas Emirleri", "Bugün Midas’ta ne alınır, ne satılır, stop nereye konur. Ana kural ve sıçrama hesabı ayrı bloklarda."],
+        ["/orders", "Midas Emirleri", "Bugün Midas’ta ne alınır, ne satılır, stop nereye konur; her hissenin neden bulunduğu ve eldekilerin son fiyatı, kâr/zararı. Ana kural ve sıçrama hesabı ayrı bloklarda."],
+        ["/scans", "Tarama Ayrıntısı", "Ana kuralın gece taraması hisse hisse: kaç aday geldi, hangisi hangi şartta kaldı, sinyal verenler neden alındı ya da alınmadı."],
         ["/trades", "Sanal İşlemler", "Üç sanal hesabın bütün işlemleri; üstten hesap seçilir."],
         ["/pending", "Bekleyen Alımlar", "Kararı verilmiş, ertesi açılışı bekleyen alımlar."],
         ["/performance", "Performans", "Hesapların kâr/zararı, sekme sekme: ana kural, sıçrama, eski kurallar."],

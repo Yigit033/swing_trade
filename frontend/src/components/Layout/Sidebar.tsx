@@ -4,7 +4,7 @@ import { usePathname, useRouter } from "next/navigation";
 import {
     LayoutDashboard, Search, TrendingUp, Clock, BarChart3,
     LineChart, MessageSquare, Zap, FlaskConical, X, LogOut, Settings, BookOpen,
-    Target, PanelLeftClose, PanelLeftOpen, Ghost, ClipboardList,
+    Target, PanelLeftClose, PanelLeftOpen, Ghost, ClipboardList, ListChecks,
 } from "lucide-react";
 import { createSupabaseClient } from "@/lib/supabase/client";
 
@@ -21,6 +21,7 @@ const navGroups = [
     { title: "Her gün", items: [
         { href: "/", label: "Ana Sayfa", icon: LayoutDashboard },
         { href: "/orders", label: "Midas Emirleri", icon: ClipboardList },
+        { href: "/scans", label: "Tarama Ayrıntısı", icon: ListChecks },
         { href: "/trades", label: "Sanal İşlemler", icon: TrendingUp },
         { href: "/pending", label: "Bekleyen Alımlar", icon: Clock },
         { href: "/performance", label: "Performans", icon: BarChart3 },

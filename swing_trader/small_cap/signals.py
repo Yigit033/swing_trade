@@ -618,7 +618,9 @@ class SmallCapSignals:
             'close_position': 0.0,
             'is_premium': False,
         }
+        # metrics['fail']: hangi şartta kaldı (yalnız bilgi — tarama ayrıntısı ekranı; karar değişmez)
         if df is None or len(df) < 55:
+            metrics['fail'] = 'SHORT_HISTORY'
             return False, "Insufficient data (<55 bars)", metrics
 
         try:
@@ -641,10 +643,12 @@ class SmallCapSignals:
             metrics['atr_now_pct'] = round(atr_now, 2)
             metrics['atr_baseline_pct'] = round(atr_base, 2)
             if np.isnan(atr_now) or np.isnan(atr_base) or atr_base <= 0:
+                metrics['fail'] = 'NO_BASELINE'
                 return False, "ATR baseline unavailable", metrics
             squeeze_ratio = atr_now / atr_base
             metrics['squeeze_ratio'] = round(squeeze_ratio, 2)
             if squeeze_ratio >= self.VCE_SQUEEZE_RATIO:
+                metrics['fail'] = 'NO_SQUEEZE'
                 return False, (
                     f"No squeeze (ATR {atr_now:.1f}% = {squeeze_ratio:.0%} of baseline "
                     f"{atr_base:.1f}%, need <{self.VCE_SQUEEZE_RATIO:.0%})"
@@ -655,17 +659,20 @@ class SmallCapSignals:
             breakout_level = float(high.iloc[-1 - self.VCE_BREAKOUT_LOOKBACK:-1].max())
             metrics['breakout_level'] = round(breakout_level, 2)
             if c <= breakout_level:
+                metrics['fail'] = 'NO_BREAKOUT'
                 return False, (
                     f"No breakout (close {c:.2f} <= 20d high {breakout_level:.2f})"
                 ), metrics
 
             # 3. GREEN DAY
             if c <= float(close.iloc[-2]):
+                metrics['fail'] = 'RED_DAY'
                 return False, "Red/flat day on breakout bar", metrics
 
             # 4. TREND: above MA50
             ma50 = float(close.rolling(50).mean().iloc[-1])
             if np.isnan(ma50) or c <= ma50:
+                metrics['fail'] = 'BELOW_MA50'
                 return False, f"Below MA50 ({c:.2f} <= {ma50:.2f})", metrics
 
             # 5. ZORUNLU HACİM BARAJI (2026-07-27 — fakeout filtresi, ÖLÇÜLDÜ).
@@ -677,6 +684,7 @@ class SmallCapSignals:
             rvol50 = float(volume.iloc[-1]) / vol50 if vol50 > 0 else 0.0
             metrics['rvol_50'] = round(rvol50, 2)
             if rvol50 < self.VCE_MIN_RVOL_GATE:
+                metrics['fail'] = 'LOW_VOLUME'
                 return False, (
                     f"Hacimsiz kırılım — RVOL {rvol50:.1f}x < {self.VCE_MIN_RVOL_GATE}x "
                     f"(fakeout riski)"
@@ -702,6 +710,7 @@ class SmallCapSignals:
 
         except Exception as e:
             logger.error(f"Error checking VCE breakout: {e}")
+            metrics['fail'] = 'ERROR'
             return False, str(e), metrics
 
     def describe_setup(self, df: pd.DataFrame) -> Dict:

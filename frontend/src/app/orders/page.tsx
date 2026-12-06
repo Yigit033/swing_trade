@@ -6,7 +6,9 @@
  * Kapanana kadar eski H6S pozisyonları ayrı bir kartta listelenir (kendi kuralıyla: 8. seans kapanışı).
  */
 import { useEffect, useState } from "react";
-import { getOrders, type OrdersData, type OrdersPlan } from "@/lib/api";
+import Link from "next/link";
+import { getOrders, type OrderPos, type OrderWhy, type OrdersData, type OrdersPlan } from "@/lib/api";
+import { growthText } from "@/lib/scanText";
 import { ClipboardList, RefreshCw } from "lucide-react";
 
 const usd = (v: number) => `$${v.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
@@ -18,6 +20,45 @@ const ROW: React.CSSProperties = {
     display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(150px, 1fr))", gap: 8, padding: "8px 0",
     borderBottom: "1px solid var(--border)",
 };
+
+const NOTE: React.CSSProperties = { gridColumn: "1 / -1", fontSize: 12, color: "var(--text-muted)", lineHeight: 1.5 };
+const signed = (v: number, d = 1) => `${v >= 0 ? "+" : "−"}%${Math.abs(v).toFixed(d)}`;
+
+/** Neden bulundu: hangi gün, hangi sinyal, büyüme rakamları, son 12 ay. Tarama kaydı yoksa yalnız gün. */
+function Why({ w, thrust, price }: { w: OrderWhy; thrust: boolean; price?: number }) {
+    if (!w.found_day) return null;
+    const g = growthText(w.growth);
+    return (
+        <div style={NOTE}>
+            <b>Neden:</b> {day(w.found_day)} kapanışında {thrust ? "hacimli sıçrama yaptı" : "sakinleşme sonrası hacimli kırılım verdi"}
+            {price ? ` (${usd(price)})` : ""}
+            {g ? ` · ${g}` : ""}
+            {w.ret_12m != null ? ` · son 12 ay ${signed(100 * w.ret_12m, 0)}` : ""}
+            {" · "}<Link href={`/scans?asof=${w.found_day}`}>o günün taraması →</Link>
+        </div>
+    );
+}
+
+/** Açık pozisyonun bugünkü hâli: son fiyat ve kâr/zarar, kaç seanstır elde, stopa ve satış çizgisine uzaklık. */
+function Standing({ p, sma }: { p: OrderPos; sma: number }) {
+    if (p.last_price == null) {
+        return <div style={NOTE}>Son fiyat henüz yok: ilk gece denetiminden sonra kâr/zarar burada görünür.</div>;
+    }
+    const up = (p.pnl_pct ?? 0) >= 0;
+    return (
+        <div style={NOTE}>
+            <b>Şu an:</b> son kapanış {usd(p.last_price)}{p.price_day ? ` (${day(p.price_day)})` : ""} ·{" "}
+            <span style={{ color: up ? "var(--success)" : "var(--danger)", fontWeight: 600 }}>
+                {signed(p.pnl_pct ?? 0, 2)} ({up ? "+" : "−"}{usd(Math.abs(p.pnl_usd ?? 0))})
+            </span>
+            {p.sessions != null ? ` · ${p.sessions}. seans` : ""}
+            {p.to_stop_pct != null ? ` · stop %${Math.abs(p.to_stop_pct).toFixed(1)} ${p.to_stop_pct >= 0 ? "aşağıda" : "yukarıda (stop çalışmış olmalı)"}` : ""}
+            {p.sma_level != null && p.to_sma_pct != null
+                ? ` · satış çizgisi (${sma} günlük ortalama) ${usd(p.sma_level)}: fiyat %${Math.abs(p.to_sma_pct).toFixed(1)} ${p.to_sma_pct >= 0 ? "üstünde" : "altında"}`
+                : ""}
+        </div>
+    );
+}
 
 function Section({ title, tone, empty, children }: { title: string; tone: string; empty: string; children: React.ReactNode }) {
     const hasRows = Array.isArray(children) ? children.length > 0 : !!children;
@@ -35,6 +76,7 @@ function Section({ title, tone, empty, children }: { title: string; tone: string
 function Plan({ d, emptyBuy }: { d: OrdersPlan; emptyBuy: string }) {
     const maxStop = d.max_stop_pct ?? 8;
     const sma = d.sma ?? 50;
+    const thrust = d.strategy === "THR";
     return (
         <>
             <Section title={`🟢 Açılışta AL (${d.buy.length})`} tone="var(--success)"
@@ -51,6 +93,7 @@ function Plan({ d, emptyBuy }: { d: OrdersPlan; emptyBuy: string }) {
                         <span style={{ color: "var(--text-muted)" }}>(~{usd(b.est_stop)})</span>
                     </div>
                     <div style={{ color: "var(--text-muted)" }}>Al {day(b.buy_day)} açılış</div>
+                    <Why w={b} thrust={thrust} price={b.est_price} />
                 </div>
             ))}
         </Section>
@@ -63,6 +106,7 @@ function Plan({ d, emptyBuy }: { d: OrdersPlan; emptyBuy: string }) {
                     <div>{p.shares} adet · alış {usd(p.entry_price)}</div>
                     <div>Açılışta piyasa emriyle sat; stop emrini iptal et</div>
                     <div style={{ color: "var(--text-muted)" }}>Son kapanış {sma} günlük ortalamanın altında</div>
+                    <Standing p={p} sma={sma} />
                 </div>
             ))}
         </Section>
@@ -74,6 +118,8 @@ function Plan({ d, emptyBuy }: { d: OrdersPlan; emptyBuy: string }) {
                     <div>{p.shares} adet · alış {usd(p.entry_price)}</div>
                     <div>Stop: <strong>{usd(p.stop)}</strong> (Midas&apos;ta açık kalsın)</div>
                     <div style={{ color: "var(--text-muted)" }}>Satış: kapanış {sma} günlük ortalamanın altına inince</div>
+                    <Standing p={p} sma={sma} />
+                    <Why w={p} thrust={thrust} />
                 </div>
             ))}
         </Section>

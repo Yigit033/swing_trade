@@ -154,6 +154,8 @@ def evaluate(trade, history, fraction):
                 state['policy_applied'] = policy_at
         state['bars'] += 1
         state['processed'][key] = fingerprints[key]
+        if trend_hold:
+            state['sma'] = round(float(sma[day]), 4)           # bilgi: satış çizgisi (Emirler sayfası); karar aşağıda
         stop = state['stop']
         if trend_hold and state.get('sell_next'):
             # Lab sırası (pro_rules._walk_trail): dünkü kapanış ortalamanın altındaysa önce açılışta satış.

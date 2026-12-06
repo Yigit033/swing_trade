@@ -24,6 +24,7 @@ from typing import Dict, Iterable, List, Optional, Set
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
+import numpy as np
 import pandas as pd
 
 logger = logging.getLogger(__name__)
@@ -372,8 +373,48 @@ SEC_CONCEPT_URL = "https://data.sec.gov/api/xbrl/companyconcept/CIK{cik:010d}/us
 _cik_cache: Dict[str, int] = {}
 
 
+def _pool_fail(facts: Dict, p: Dict) -> str:
+    """Havuz şartlarından ilk tutmayan (yalnız ekran notu; karar ``rules.grw_pool``'da)."""
+    close, avgvol, dv = facts.get("close"), facts.get("avgvol63"), facts.get("dv20")
+    if not (close is not None and np.isfinite(close) and close >= p["price_min"]):
+        return "PRICE"
+    if not (avgvol is not None and np.isfinite(avgvol) and avgvol > p["avgvol63_min"]):
+        return "AVG_VOLUME"
+    if not (dv is not None and np.isfinite(dv) and dv > p["dv20_min"]):
+        return "DOLLAR_VOLUME"
+    return "CAP"
+
+
+def _scan_row(ticker: str, cap: float, big: bool, step: str, why: Optional[str] = None, bars=None,
+              metrics: Optional[Dict] = None, **extra) -> Dict:
+    """Tarama ayrıntısının bir satırı: aday nerede kaldı (``step``) ve neden (``why``) + o günün rakamları.
+
+    step: NO_BARS (fiyat verisi gelmedi / 55 seanstan az) · STALE (son bar bu seansın değil) · NO_SIGNAL (kırılım
+    da sıçrama da yok; why = kırılımın ilk tutmayan şartı) · NOT_IN_POOL (sinyal var, şirket yeterince büyük / likit
+    değil) · HIT (ana kural kırılımı) · SML (küçük şirket kırılımı) · THR (hacimli sıçrama).
+    """
+    row: Dict = dict(t=ticker, cap=float(cap), big=bool(big), step=step)
+    if why:
+        row["why"] = why
+    if bars is not None and len(bars) >= 2:
+        c = bars["Close"].astype(float)
+        last, prev = float(c.iloc[-1]), float(c.iloc[-2])
+        if np.isfinite(last):
+            row["close"] = round(last, 2)
+            if np.isfinite(prev) and prev > 0:
+                row["chg"] = round(100 * (last / prev - 1), 1)
+    for src_key, key in (("squeeze_ratio", "sq"), ("breakout_level", "lvl"), ("rvol_50", "rvol")):
+        v = (metrics or {}).get(src_key)
+        if v:
+            row[key] = float(v)
+    row.update({k: v for k, v in extra.items() if v is not None})
+    return row
+
+
 def grw_hits(asof: date) -> Dict:
-    """Havuz G'de VCE kırılımı veren hisseler: {hits: [{ticker, cap, close, low, dv20, key}], wide, stats}.
+    """Havuz G'de VCE kırılımı veren hisseler: {hits: [{ticker, cap, close, low, dv20, key}], wide, stats, detail}.
+
+    ``detail``: Finviz ön elemesinden geçen HER adayın akıbeti (``_scan_row``) — yalnız ekran; karar değişmez.
 
     ``wide`` (Ek AF, ana kural DIŞI, aynı sorgu ve aynı barlar): ``kind`` = SML (havuz S'de VCE kırılımı) ya da
     THR (havuz G ∪ S'de sıkışmasız hacimli sıçrama, VCE vermeyenlerde). ``hits`` ve ana kuralın huni sayıları
@@ -413,18 +454,29 @@ def grw_hits(asof: date) -> Dict:
     data = DataFetcher().fetch_multiple_stocks_batch(sorted(caps), period="6mo")
     stats["fetched"] = sum(1 for t in data if t in big)
     sig = SmallCapSignals()
-    hits, wide = [], []
+    hits, wide, detail = [], [], []
+    for t in sorted(set(caps) - set(data)):
+        detail.append(_scan_row(t, caps[t], t in big, "NO_BARS"))
     for t, bars in data.items():
+        is_big = t in big
         if bars is None or len(bars) < 55:
+            if t in caps:
+                detail.append(_scan_row(t, caps[t], is_big, "NO_BARS"))
             continue
         dcol = bars["Date"] if "Date" in bars.columns else pd.Series(bars.index)
         if pd.Timestamp(dcol.iloc[-1]).date() != asof:           # bayat/eksik son bar → bu koşuda karar yok
+            if t in caps:
+                detail.append(_scan_row(t, caps[t], is_big, "STALE",
+                                        last_bar=pd.Timestamp(dcol.iloc[-1]).date().isoformat()))
             continue
-        is_big = t in big
         stats["current_bar"] += int(is_big)
-        vce = bool(sig.check_vce_breakout(bars)[0])
+        vce_res = sig.check_vce_breakout(bars)
+        vce = bool(vce_res[0])
+        metrics = vce_res[2] if len(vce_res) > 2 and isinstance(vce_res[2], dict) else {}
         thr = (not vce) and rules.check_thrust(bars)
         if not (vce or thr):
+            if t in caps:
+                detail.append(_scan_row(t, caps[t], is_big, "NO_SIGNAL", metrics.get("fail") or "OTHER", bars, metrics))
             continue
         stats["vce"] += int(vce and is_big)
         ok, facts = rules.grw_pool(bars, caps.get(t))
@@ -433,13 +485,22 @@ def grw_hits(asof: date) -> Dict:
             small, facts = rules.grw_pool(bars, caps.get(t), rules.PARAMS_SML)
         rec = dict(ticker=t, cap=caps[t], close=facts["close"], low=float(bars["Low"].iloc[-1]),
                    dv20=facts["dv20"], key=0.0)
+        kind = "VCE" if vce else "THR"
         if vce and ok:
             stats["in_pool"] += 1
             hits.append(rec)
+            step, why = "HIT", None
         elif vce and small:
             wide.append(dict(rec, kind="SML"))
+            step, why = "SML", None
         elif thr and (ok or small):
             wide.append(dict(rec, kind="THR"))
+            step, why = "THR", None
+        else:
+            step, why = "NOT_IN_POOL", _pool_fail(facts, rules.PARAMS_GRW if is_big else rules.PARAMS_SML)
+        if t in caps:
+            detail.append(_scan_row(t, caps[t], is_big, step, why, bars, metrics, sig=kind,
+                                    dv20=round(float(facts["dv20"]), 0) if np.isfinite(facts["dv20"]) else None))
     if hits or wide:                                             # öncelik: Close_t / Close_{t−252} − 1
         year = fetch_bars({h["ticker"] for h in hits + wide}, date.fromordinal(asof.toordinal() - 420), asof)
         for h in hits + wide:
@@ -449,7 +510,7 @@ def grw_hits(asof: date) -> Dict:
             c = b.dropna(subset=["Close"]).sort_values("Date")["Close"].astype(float)
             if len(c) > 252 and c.iloc[-253] > 0:
                 h["key"] = float(c.iloc[-1] / c.iloc[-253] - 1)
-    return dict(hits=hits, wide=wide, stats=stats)
+    return dict(hits=hits, wide=wide, stats=stats, detail=detail)
 
 
 def _sec_cik(ticker: str) -> Optional[int]:

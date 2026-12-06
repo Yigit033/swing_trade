@@ -6,7 +6,8 @@ import logging
 from datetime import datetime, timezone
 from typing import Optional
 
-from fastapi import APIRouter
+from fastapi import APIRouter, Depends
+from api.auth import require_user
 from api.deps import get_regime_storage, get_config
 
 logger = logging.getLogger(__name__)
@@ -38,7 +39,46 @@ def entry_status(strategy: str, market_regime: Optional[str], loop_policy) -> di
 
 
 _SCAN_FIELDS = ("asof", "finished_at", "candidates", "fetched", "current_bar", "vce", "in_pool", "hits", "regime",
-                "deferred", "error", "tickers", "wide")
+                "deferred", "error", "tickers", "wide", "small_candidates", "late_universe", "detail_n")
+
+# Tarama ayrıntısı ekranında satır sırası: bulunanlar önce, veri eksikleri sonda.
+_STEP_ORDER = ("HIT", "THR", "SML", "NOT_IN_POOL", "NO_SIGNAL", "STALE", "NO_BARS")
+
+
+def scan_limits() -> dict:
+    """Ekrandaki "şart şuydu" metinlerinin eşikleri — kilitli kurallardan okunur (ekrana elle yazılmaz)."""
+    from swing_trader.shadow.rules import PARAMS_GRW as g, PARAMS_SML as s, PARAMS_THR as t
+    from swing_trader.small_cap.signals import SmallCapSignals as sig
+
+    return dict(squeeze=sig.VCE_SQUEEZE_RATIO, lookback=sig.VCE_BREAKOUT_LOOKBACK, rvol=sig.VCE_MIN_RVOL_GATE,
+                price_min=g["price_min"], cap_min=g["cap_min"], dv20_min=g["dv20_min"], avgvol_min=g["avgvol63_min"],
+                small_cap_min=s["cap_min"], small_dv20_min=s["dv20_min"], thr_gain=t["thr_gain"],
+                thr_rvol=t["thr_rvol"], max_stop=g["max_stop"], sma=g["sma"], buy_regime=g["buy_regime"])
+
+
+def scan_detail(scan: Optional[dict], rows: Optional[list]) -> dict:
+    """Bir seansın tarama ayrıntısı (saf fonksiyon): aday satırları + sinyal verenlerin akıbeti + adım sayıları.
+
+    ``rows`` = ``grw_scan_log.detail_for`` (None → o seansın ayrıntısı tutulmamış); ``scan`` = aynı seansın huni
+    kaydı. Sinyal veren satırlara (HIT / THR / SML) akıbet, 12 aylık getiri, büyüme notu, adet ve stop eklenir.
+    """
+    scan = scan or {}
+    main = {t.get("ticker"): t for t in scan.get("tickers") or []}
+    wide = {w.get("ticker"): w for w in scan.get("wide") or []}
+    out, counts = [], {}
+    for r in rows or []:
+        r = dict(r)
+        step = r.get("step")
+        counts[step] = counts.get(step, 0) + 1
+        src = main.get(r.get("t")) if step == "HIT" else wide.get(r.get("t")) if step in ("THR", "SML") else None
+        for k in ("outcome", "ret_12m", "growth", "shares", "est_stop", "low"):
+            if src and src.get(k) is not None:
+                r[k] = src[k]
+        out.append(r)
+    rank = {s: i for i, s in enumerate(_STEP_ORDER)}
+    out.sort(key=lambda r: (rank.get(r.get("step"), 99), str(r.get("why") or ""), str(r.get("t") or "")))
+    return dict(asof=scan.get("asof"), has_detail=rows is not None, scan={k: scan[k] for k in _SCAN_FIELDS if k in scan},
+                rows=out, counts=counts)
 
 
 def _grw_scans(limit: int = 10) -> list:
@@ -171,6 +211,23 @@ def get_current_regime():
     }
     if result.get("detect_error"):
         out["detect_error"] = result["detect_error"]
+    return out
+
+
+@router.get("/scan-detail", dependencies=[Depends(require_user)])
+def get_scan_detail(asof: Optional[str] = None):
+    """Ana kural taramasının aday aday ayrıntısı: Finviz'den gelen her hisse hangi adımda kaldı. Salt okuma.
+
+    ``asof`` verilmezse en yeni seans. ``sessions`` = seçilebilir seanslar (ayrıntısı olan / olmayan).
+    """
+    from api import grw_scan_log
+
+    scans = grw_scan_log.recent(grw_scan_log.KEEP)
+    scan = next((s for s in scans if s.get("asof") == asof), None) if asof else (scans[0] if scans else None)
+    out = scan_detail(scan, grw_scan_log.detail_for(scan["asof"]) if scan else None)
+    out["sessions"] = [dict(asof=s.get("asof"), finished_at=s.get("finished_at"), detail=bool(s.get("detail_n")))
+                       for s in scans]
+    out["limits"] = scan_limits()
     return out
 
 

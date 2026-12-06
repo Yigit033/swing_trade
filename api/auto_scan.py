@@ -256,6 +256,7 @@ def _grw_and_log(tracker, us) -> dict:
     except Exception as e:
         logger.exception("Auto-scan GRW failed")
         out = dict(asof=last_completed_session().isoformat(), error=f"{e.__class__.__name__}: {e}"[:300])
+    detail = out.pop("detail", None) or []              # aday aday ayrıntı: ayrı anahtara yazılır (günlük küçük kalsın)
     try:
         _wide_outcomes(out)
     except Exception:                                   # yalnız gösterim — ana kuralın kaydını asla bozmasın
@@ -269,8 +270,17 @@ def _grw_and_log(tracker, us) -> dict:
         logger.exception("Auto-scan THR account failed")
         out["thr"] = dict(error=f"{e.__class__.__name__}: {e}"[:300])
     out["finished_at"] = datetime.now(timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z")
+    out["detail_n"] = len(detail)
     grw_scan_log.record(out)
+    if detail:
+        grw_scan_log.record_detail(out["asof"], detail)
     return out
+
+
+def _growth_note(g: dict) -> dict:
+    """SEC büyüme denetiminin ekrana yazılacak özeti (satış büyümesi %, net sonuç, çeyrek sonu)."""
+    keep = ("known", "ok", "quarter_end", "sales_growth_pct", "ni", "ni_prev")
+    return {k: g[k] for k in keep if g.get(k) is not None}
 
 
 def _wide_outcomes(out: dict) -> None:
@@ -281,17 +291,24 @@ def _wide_outcomes(out: dict) -> None:
     from datetime import date as _date
     from swing_trader.shadow import sources as src
 
-    wide = out.get("wide") or []
-    if not wide:
-        return
     asof = _date.fromisoformat(out["asof"])
-    for w in wide:
+    for w in out.get("wide") or []:
         try:
             g = src.growth_check(w["ticker"], asof)
             w["outcome"] = "GROWTH_OK" if g.get("ok") else ("GROWTH_FAIL" if g.get("known") else "NO_GROWTH_DATA")
+            w["growth"] = _growth_note(g)
         except Exception as e:
             logger.warning("Auto-scan wide: growth check failed for %s: %s", w.get("ticker"), e)
             w["outcome"] = "UNKNOWN"
+    # Ana kural isabetleri: piyasa şartı tutmadığı için büyümeye hiç bakılmamış olanlara yalnız BİLGİ notu
+    # ("piyasa iyi olsaydı alınır mıydı"). Akıbet (outcome) değişmez; SEC'e ulaşılamazsa not yazılmaz.
+    for t in out.get("tickers") or []:
+        if t.get("growth") is not None or t.get("outcome") != "NOT_BULL":
+            continue
+        try:
+            t["growth"] = _growth_note(src.growth_check(t["ticker"], asof))
+        except Exception as e:
+            logger.warning("Auto-scan GRW: growth note failed for %s: %s", t.get("ticker"), e)
 
 
 def _auto_track_thr(tracker, us, out: dict) -> dict:
@@ -394,7 +411,8 @@ def _auto_track_grw(tracker, us) -> dict:
     asof = last_completed_session()
     res = src.grw_hits(asof)
     stats = dict(res.get("stats") or {})
-    out = dict(asof=asof.isoformat(), **{k: v for k, v in stats.items() if k != "error"})
+    out = dict(asof=asof.isoformat(), detail=res.get("detail") or [],
+               **{k: v for k, v in stats.items() if k != "error"})
     if stats.get("error"):
         logger.warning("Auto-scan GRW: %s — deferred to next run", stats["error"])
         return dict(out, deferred=stats["error"])
@@ -405,10 +423,12 @@ def _auto_track_grw(tracker, us) -> dict:
                         low=round(float(w["low"]), 4), ret_12m=round(float(w.get("key") or 0), 4), cap=float(w["cap"]))
                    for w in sorted(res.get("wide") or [], key=lambda h: -float(h.get("key") or 0))]
     fate = {h["ticker"]: "DEFERRED" for h in hits}
+    notes: dict = {}                                    # hisse → ekran notu (büyüme rakamları, adet, tahmini stop)
 
     def done(**kw):
-        tick = [dict(ticker=h["ticker"], close=round(float(h["close"]), 2), ret_12m=round(float(h.get("key") or 0), 4),
-                     outcome=fate[h["ticker"]]) for h in hits]
+        tick = [dict(ticker=h["ticker"], close=round(float(h["close"]), 2), low=round(float(h["low"]), 4),
+                     ret_12m=round(float(h.get("key") or 0), 4), cap=float(h["cap"]),
+                     outcome=fate[h["ticker"]], **notes.get(h["ticker"], {})) for h in hits]
         return dict(out, tickers=tick, **kw)
 
     if not hits:
@@ -453,6 +473,7 @@ def _auto_track_grw(tracker, us) -> dict:
         except Exception as e:                    # SEC'e ulaşılamadı → yanlış "veri yok" deme, sonraki koşuya bırak
             logger.warning("Auto-scan GRW: growth check failed for %s: %s — deferred", ticker, e)
             return done(added=added, skipped=skipped, deferred="SEC_UNAVAILABLE")
+        notes[ticker] = dict(growth=_growth_note(g))
         if not g.get("known") or not g.get("ok"):
             skip(ticker, "GROWTH_FAIL" if g.get("known") else "NO_GROWTH_DATA")
             continue
@@ -471,6 +492,7 @@ def _auto_track_grw(tracker, us) -> dict:
         if tid > 0:
             added.append(ticker)
             fate[ticker] = "ADDED"
+            notes[ticker].update(shares=size, est_stop=round(price * (1 - stop_dist), 2))
             held += need
         else:
             skip(ticker, {-1: "TICKER_BUSY", -3: "ENTRY_WINDOW"}.get(tid, "NOT_CREATED"))

@@ -412,11 +412,51 @@ export interface GrwScan {
     regime?: string;
     deferred?: string | null;
     error?: string | null;
-    tickers?: { ticker: string; close: number; ret_12m: number; outcome: string }[];
+    small_candidates?: number;             // aynı sorgudan gelen 300 mln – 1 mlr $ arası şirket
+    detail_n?: number;                     // aday aday ayrıntısı tutulan satır sayısı (0 / yok → ayrıntı yok)
+    late_universe?: boolean;               // tarama ertesi gün koştu: Finviz'in günlük süzgeçleri kullanılmadı
+    tickers?: { ticker: string; close: number; low?: number; cap?: number; ret_12m: number; outcome: string;
+                growth?: GrowthNote; shares?: number; est_stop?: number }[];
     /** Ek AF / AG — ana kural DIŞI isabetler: SML küçük şirket kırılımı (yalnız izleme), THR hacimli sıçrama
      *  (ayrı sanal hesap "THR" alır; outcome = ADDED / NOT_BULL / GROWTH_FAIL / …). */
-    wide?: { ticker: string; kind: "SML" | "THR"; close: number; low?: number; ret_12m: number; cap?: number; outcome?: string }[];
+    wide?: { ticker: string; kind: "SML" | "THR"; close: number; low?: number; ret_12m: number; cap?: number;
+             outcome?: string; growth?: GrowthNote }[];
 }
+
+/** SEC büyüme denetiminin özeti: satış büyümesi (%), net sonuç bu çeyrek / bir yıl önce, çeyrek sonu. */
+export interface GrowthNote {
+    known?: boolean; ok?: boolean; quarter_end?: string; sales_growth_pct?: number; ni?: number; ni_prev?: number;
+}
+
+/** Tarama ayrıntısının bir satırı: Finviz ön elemesinden gelen aday hangi adımda kaldı. */
+export type ScanStep = "HIT" | "THR" | "SML" | "NOT_IN_POOL" | "NO_SIGNAL" | "STALE" | "NO_BARS";
+export interface ScanRow {
+    t: string;                             // hisse
+    cap: number;                           // şirket değeri ($)
+    big: boolean;                          // ≥ 1 mlr $ (ana kuralın havuzu)
+    step: ScanStep;
+    /** NO_SIGNAL: kırılımın ilk tutmayan şartı · NOT_IN_POOL: PRICE / AVG_VOLUME / DOLLAR_VOLUME / CAP */
+    why?: string;
+    close?: number; chg?: number;          // o günün kapanışı ve günlük değişim (%)
+    sq?: number;                           // oynaklık ÷ normali (sakinleşme için < limits.squeeze)
+    lvl?: number;                          // aşılması gereken seviye (önceki 20 seansın zirvesi)
+    rvol?: number;                         // hacim ÷ 50 günlük ortalama
+    sig?: "VCE" | "THR"; dv20?: number; last_bar?: string;
+    outcome?: string; ret_12m?: number; growth?: GrowthNote; shares?: number; est_stop?: number; low?: number;
+}
+export interface ScanDetail {
+    asof: string | null;
+    has_detail: boolean;
+    scan: GrwScan;
+    rows: ScanRow[];
+    counts: Partial<Record<ScanStep, number>>;
+    sessions: { asof: string; finished_at?: string; detail: boolean }[];
+    limits: { squeeze: number; lookback: number; rvol: number; price_min: number; cap_min: number; dv20_min: number;
+              avgvol_min: number; small_cap_min: number; small_dv20_min: number; thr_gain: number; thr_rvol: number;
+              max_stop: number; sma: number; buy_regime: string };
+}
+export const getScanDetail = (asof?: string): Promise<ScanDetail> =>
+    api.get("/api/regime/scan-detail", { params: asof ? { asof } : {} }).then((r) => r.data);
 
 export const getCurrentRegime = (): Promise<RegimeData> =>
     api.get("/api/regime/current").then((r) => r.data);
@@ -872,9 +912,14 @@ export const getShadow = () =>
 export type OrderBuy = { ticker: string; shares: number; est_price: number; est_cost: number; stop_distance: number;
     est_stop: number; buy_day: string; sell_day: string | null; overdue: boolean; trade_id?: number;
     /** GRW: kırılım gününün dibi — açılış bunun altındaysa alınmaz; stop = max(dip, alış − %8) */
-    signal_low?: number };
+    signal_low?: number } & OrderWhy;
+/** Neden bulundu: sinyal günü + o günün tarama kaydından 12 aylık getiri ve büyüme rakamları (kayıt varsa). */
+export type OrderWhy = { found_day?: string | null; ret_12m?: number; growth?: GrowthNote };
 export type OrderPos = { ticker: string; shares: number; entry_price: number; stop: number; entry_day: string;
-    sell_day: string | null; current_price?: number | null; overdue: boolean; trade_id?: number };
+    sell_day: string | null; current_price?: number | null; overdue: boolean; trade_id?: number;
+    /** Son gece denetimindeki hâli: fiyat ve tarihi, kâr/zarar, elde kaç seans, stopa ve satış çizgisine uzaklık */
+    last_price?: number; price_day?: string; pnl_pct?: number; pnl_usd?: number; sessions?: number;
+    to_stop_pct?: number; sma_level?: number; to_sma_pct?: number } & OrderWhy;
 export type OrdersPlan = { strategy?: string; session: string; account: number; held: number; free: number;
     loss_streak_brake?: boolean;
     /** Ek M: başlangıç tutarı; account = bileşik özsermaye (başlangıç + kapanmış net) */

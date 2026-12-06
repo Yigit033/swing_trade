@@ -2,6 +2,8 @@
 import { usePerformance, usePending, useRegime } from "@/hooks/useApi";
 import type { GrwScan, JobState, PerformanceSummary, RegimeData, RuleCheck, SystemHealth, Trade } from "@/lib/api";
 import { StrategyBadge } from "@/components/StrategyBadge";
+import Link from "next/link";
+import { OUTCOME, WIDE_KIND, WIDE_OUTCOME } from "@/lib/scanText";
 import { TrendingUp, TrendingDown, Activity, Clock, Target } from "lucide-react";
 
 function MetricCard({
@@ -68,21 +70,6 @@ function fmtDate(d?: string | null) {
   return d.slice(0, 10);
 }
 
-const OUTCOME: Record<string, { text: string; color: string }> = {
-  ADDED: { text: "alındı", color: "var(--green)" },
-  NOT_BULL: { text: "piyasa şartı yok → alınmadı", color: "var(--yellow)" },
-  GROWTH_FAIL: { text: "büyüme şartı yok", color: "var(--text-muted)" },
-  NO_GROWTH_DATA: { text: "büyüme verisi yok", color: "var(--text-muted)" },
-  TICKER_BUSY: { text: "zaten elde", color: "var(--text-muted)" },
-  NO_CASH: { text: "nakit yetmedi", color: "var(--text-muted)" },
-  NO_STOP_DISTANCE: { text: "stop hesaplanamadı", color: "var(--text-muted)" },
-  ENTRY_WINDOW: { text: "giriş saati geçti", color: "var(--red)" },
-  NOT_CREATED: { text: "kayıt açılamadı", color: "var(--red)" },
-  DEFERRED: { text: "ertelendi, yeniden denenecek", color: "var(--yellow)" },
-};
-
-const WIDE_KIND: Record<string, string> = { SML: "küçük şirket kırılımı", THR: "hacimli sıçrama" };
-
 /** Taramanın bittiği an, Türkiye saatiyle ("tarandı 5 Ara 01:47"). Kayıtta saat yoksa boş. */
 function scanTime(iso?: string): string {
   const d = iso ? new Date(iso) : null;
@@ -91,19 +78,6 @@ function scanTime(iso?: string): string {
     timeZone: "Europe/Istanbul", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit",
   }) + " (TR)";
 }
-const WIDE_OUTCOME: Record<string, { text: string; color: string }> = {
-  ADDED: { text: "sıçrama hesabına alındı", color: "var(--green)" },
-  NOT_BULL: { text: "büyüme tutuyor · piyasa şartı yok → alınmadı", color: "var(--yellow)" },
-  TICKER_BUSY: { text: "zaten elde", color: "var(--text-muted)" },
-  NO_CASH: { text: "nakit yetmedi", color: "var(--text-muted)" },
-  NO_STOP_DISTANCE: { text: "stop hesaplanamadı", color: "var(--text-muted)" },
-  ENTRY_WINDOW: { text: "giriş saati geçti", color: "var(--red)" },
-  NOT_CREATED: { text: "kayıt açılamadı", color: "var(--red)" },
-  GROWTH_OK: { text: "büyüme tutuyor (yalnız izleme)", color: "var(--green)" },
-  GROWTH_FAIL: { text: "büyüme şartı yok", color: "var(--text-muted)" },
-  NO_GROWTH_DATA: { text: "büyüme verisi yok", color: "var(--text-muted)" },
-  UNKNOWN: { text: "büyüme bilgisi alınamadı", color: "var(--text-muted)" },
-};
 
 /** Ana kural (GRW) ne buldu: piyasa şartına ne kadar uzağız + son seansların hunisi ve kırılım veren hisseler. */
 const JOB_STATE: Record<JobState, [string, string]> = {
@@ -181,6 +155,7 @@ function GrwScanCard({ regime }: { regime: RegimeData }) {
                   <td style={{ whiteSpace: "nowrap" }}>
                     {s.asof}
                     <div style={{ fontSize: "0.7rem", color: "var(--text-muted)" }}>{scanTime(s.finished_at)}</div>
+                    <Link href={`/scans?asof=${s.asof}`} style={{ fontSize: "0.7rem" }}>ayrıntı →</Link>
                   </td>
                   <td>{s.candidates ?? "—"}</td>
                   <td>{s.error ? "—" : (s.hits ?? 0)}</td>

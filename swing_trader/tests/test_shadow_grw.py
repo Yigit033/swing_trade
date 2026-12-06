@@ -584,3 +584,36 @@ def test_nightly_query_splits_breakouts_into_main_rule_small_company_and_thrust(
     st = res["stats"]                                                                    # TINY < 300 mln: hiç indirilmez
     assert (st["candidates"], st["small_candidates"], st["fetched"], st["current_bar"], st["vce"], st["in_pool"]) == (
         3, 3, 3, 3, 1, 1)                                                                # THIN: VCE var ama dolar hacim 4.2M
+    # tarama ayrıntısı: her aday nerede kaldı (TINY aday bile değil: 300 mln altı)
+    d = {r["t"]: r for r in res["detail"]}
+    assert {t: r["step"] for t, r in d.items()} == dict(BIGV="HIT", SMLV="SML", SMLT="THR", BIGT="THR",
+                                                        FLAT="NO_SIGNAL", THIN="NOT_IN_POOL")
+    assert (d["THIN"]["why"], d["THIN"]["sig"], d["THIN"]["big"], d["THIN"]["close"]) == ("DOLLAR_VOLUME", "VCE", False, 12.0)
+    assert (d["BIGT"]["sig"], d["BIGV"]["sig"], d["BIGV"]["cap"], d["FLAT"]["why"]) == ("THR", "VCE", 5e9, "OTHER")
+
+
+def test_scan_detail_says_which_breakout_condition_failed_and_flags_missing_prices(monkeypatch):
+    """Gerçek kırılım denetimiyle: düz giden hissede 'sakinleşme yok'; bayat bar ve gelmeyen veri ayrı satır."""
+    from swing_trader.data import fetcher
+    from swing_trader.shadow import sources as s
+    from swing_trader.small_cap import universe
+    asof = date(2026, 12, 3)
+    days = pd.bdate_range(end=pd.Timestamp(asof), periods=130)
+
+    def bars(d):
+        return pd.DataFrame(dict(Date=d, Open=50.0, High=50.5, Low=49.5, Close=50.0, Volume=1e6))
+    data = dict(FLAT=bars(days), OLD=bars(pd.bdate_range(end="2026-12-02", periods=130)), NEWCO=bars(days).tail(30))
+    monkeypatch.setattr(universe.SmallCapUniverse, "_run_finviz_query", lambda self, f, name: pd.DataFrame(
+        {"Ticker": ["FLAT", "OLD", "NEWCO", "GONE"], "Market Cap": ["9.0B", "2.0B", "3.0B", "700.0M"]}))
+    monkeypatch.setattr(fetcher.DataFetcher, "fetch_multiple_stocks_batch",
+                        lambda self, tickers, period="6mo": {t: data[t] for t in tickers if t in data})
+    monkeypatch.setattr(s, "finviz_is_late", lambda asof, now=None: False)
+    res = s.grw_hits(asof)
+    assert res["hits"] == [] and res["wide"] == []
+    d = {r["t"]: r for r in res["detail"]}
+    assert (d["FLAT"]["step"], d["FLAT"]["why"], d["FLAT"]["sq"], d["FLAT"]["chg"]) == ("NO_SIGNAL", "NO_SQUEEZE", 1.0, 0.0)
+    assert (d["OLD"]["step"], d["OLD"]["last_bar"]) == ("STALE", "2026-12-02")
+    assert d["NEWCO"]["step"] == d["GONE"]["step"] == "NO_BARS" and d["GONE"]["big"] is False
+    assert s._pool_fail(dict(close=9.0, avgvol63=1e6, dv20=5e7), rules.PARAMS_GRW) == "PRICE"
+    assert s._pool_fail(dict(close=20.0, avgvol63=2e5, dv20=5e7), rules.PARAMS_GRW) == "AVG_VOLUME"
+    assert s._pool_fail(dict(close=20.0, avgvol63=1e6, dv20=5e7), rules.PARAMS_GRW) == "CAP"

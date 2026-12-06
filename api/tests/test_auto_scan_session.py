@@ -248,10 +248,18 @@ def test_auto_scan_grw_entries_ranked_sized_by_risk_and_growth_filtered(monkeypa
 
 
 @pytest.mark.parametrize("regime", ["BEAR", "CAUTION", "UNKNOWN"])
-def test_auto_scan_grw_buys_only_in_bull_and_skips_sec(monkeypatch, regime):
-    tracker, asked = _grw_env(monkeypatch, GRW_HITS, regime=regime)
+def test_auto_scan_grw_buys_only_in_bull_and_asks_sec_only_for_the_screen_note(monkeypatch, regime):
+    """Piyasa şartı tutmuyorsa alım yok. SEC'e yalnız ekran notu için sorulur ("piyasa iyi olsaydı alınır mıydı");
+    not akıbeti değiştirmez, SEC'e ulaşılamazsa seans ertelenmez."""
+    tracker, asked = _grw_env(monkeypatch, GRW_HITS, regime=regime,
+                              growth={"BAD": dict(known=True, ok=False, sales_growth_pct=4.0),
+                                      "LOW": RuntimeError("sec 503")})
     auto_scan._run_auto_scan_once()
-    assert _grw_calls(tracker) == [] and asked == []                           # alım yok, SEC'e gidilmez
+    assert _grw_calls(tracker) == [] and asked == ["TOP", "BAD", "LOW"]
+    (run,) = _log()
+    assert [t["outcome"] for t in run["tickers"]] == ["NOT_BULL"] * 3 and not run.get("deferred")
+    assert [t.get("growth") for t in run["tickers"]] == [dict(known=True, ok=True),
+                                                         dict(known=True, ok=False, sales_growth_pct=4.0), None]
 
 
 def test_auto_scan_grw_cash_limit_and_busy_ticker(monkeypatch):
@@ -304,14 +312,54 @@ def test_grw_scan_log_records_breakouts_skipped_by_market_regime(monkeypatch):
     assert run["regime"] == "BEAR" and run["hits"] == 3 and not run.get("deferred")
     assert [(t["ticker"], t["outcome"]) for t in run["tickers"]] == [("TOP", "NOT_BULL"), ("BAD", "NOT_BULL"),
                                                                       ("LOW", "NOT_BULL")]
-    assert run["tickers"][0] == dict(ticker="TOP", close=50.0, ret_12m=1.5, outcome="NOT_BULL") and run["finished_at"]
+    assert run["tickers"][0] == dict(ticker="TOP", close=50.0, low=44.0, ret_12m=1.5, cap=9e9, outcome="NOT_BULL",
+                                     growth=dict(known=True, ok=True)) and run["finished_at"]
 
 
 def test_grw_scan_log_records_each_breakout_fate_in_bull(monkeypatch):
-    _grw_env(monkeypatch, GRW_HITS, growth={"BAD": dict(known=True, ok=False)})
+    _grw_env(monkeypatch, GRW_HITS, growth={
+        "BAD": dict(known=True, ok=False, sales_growth_pct=12.0, quarter_end="2026-09-30", rev=5.0),
+        "TOP": dict(known=True, ok=True, sales_growth_pct=41.5, quarter_end="2026-09-30", ni=3.0, ni_prev=1.0)})
     auto_scan._run_auto_scan_once()
-    assert {t["ticker"]: t["outcome"] for t in _log()[0]["tickers"]} == dict(TOP="ADDED", BAD="GROWTH_FAIL",
-                                                                              LOW="ADDED")
+    rows = {t["ticker"]: t for t in _log()[0]["tickers"]}
+    assert {k: v["outcome"] for k, v in rows.items()} == dict(TOP="ADDED", BAD="GROWTH_FAIL", LOW="ADDED")
+    # ekran notu: neden alındı / alınmadı (büyüme rakamları) ve alındıysa kaç adet, stop nerede
+    assert rows["TOP"]["growth"] == dict(known=True, ok=True, sales_growth_pct=41.5, quarter_end="2026-09-30",
+                                         ni=3.0, ni_prev=1.0)
+    assert (rows["TOP"]["shares"], rows["TOP"]["est_stop"]) == (25, 46.0)                 # dip %12 aşağıda → stop %8
+    assert (rows["LOW"]["shares"], rows["LOW"]["est_stop"]) == (125, 19.5)                # stop = kırılım gününün dibi
+    assert rows["BAD"]["growth"]["sales_growth_pct"] == 12.0 and "shares" not in rows["BAD"]
+
+
+def test_scan_detail_is_stored_beside_the_log_and_merged_for_the_screen(monkeypatch):
+    """Her adayın nerede kaldığı ayrı anahtarda saklanır (günlük küçük kalır); ekran için akıbetlerle birleşir."""
+    from api import grw_scan_log
+    from api.routers import regime
+    from swing_trader.shadow import sources as shadow_src
+    _grw_env(monkeypatch, GRW_HITS[:1], regime="BEAR")
+    detail = [dict(t="FLAT", cap=9e9, big=True, step="NO_SIGNAL", why="NO_SQUEEZE", close=50.0, sq=1.0),
+              dict(t="GONE", cap=2e9, big=True, step="NO_BARS"),
+              dict(t="LOW", cap=2e9, big=True, step="HIT", close=20.0, sig="VCE"),
+              dict(t="AAA", cap=5e9, big=True, step="NO_SIGNAL", why="NO_BREAKOUT", close=11.0)]
+    monkeypatch.setattr(shadow_src, "grw_hits",
+                        lambda asof: dict(hits=GRW_HITS[:1], stats=dict(candidates=4), detail=detail))
+    auto_scan._run_auto_scan_once()
+    (run,) = _log()
+    assert run["detail_n"] == 4 and "detail" not in run
+    assert grw_scan_log.detail_for(run["asof"]) == detail and grw_scan_log.detail_for("1999-01-04") is None
+    out = regime.get_scan_detail()
+    assert out["has_detail"] and out["asof"] == run["asof"] and out["counts"] == dict(NO_SIGNAL=2, NO_BARS=1, HIT=1)
+    assert [(r["t"], r["step"]) for r in out["rows"]] == [("LOW", "HIT"), ("AAA", "NO_SIGNAL"), ("FLAT", "NO_SIGNAL"),
+                                                          ("GONE", "NO_BARS")]            # bulunanlar önce
+    hit = out["rows"][0]
+    assert hit["outcome"] == "NOT_BULL" and hit["ret_12m"] == 0.2 and hit["growth"] == dict(known=True, ok=True)
+    assert out["sessions"] == [dict(asof=run["asof"], finished_at=run["finished_at"], detail=True)]
+    assert out["limits"]["squeeze"] == 0.8 and out["limits"]["cap_min"] == 1e9 and out["limits"]["rvol"] == 1.5
+    assert regime._grw_scans()[0]["detail_n"] == 4
+    # ayrıntısı tutulmamış (eski) seans: huni ve isabetler yine gelir, satır yok
+    old = regime.scan_detail(dict(asof="2026-11-30", hits=1, tickers=[dict(ticker="X", outcome="NOT_BULL")]), None)
+    assert old["has_detail"] is False and old["rows"] == [] and old["scan"]["hits"] == 1
+    assert regime.get_scan_detail(asof="1999-01-04")["asof"] is None
 
 
 WIDE = [dict(ticker="SMA", kind="SML", cap=6e8, close=20.0, low=19.5, dv20=8e6, key=0.4),

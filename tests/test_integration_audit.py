@@ -194,7 +194,8 @@ def test_midas_orders_buy_sell_hold():
     o = build_orders(rows, _d(2026, 11, 23), 10000.0, strategy="H6S")                     # Pazartesi
     assert o['session'] == '2026-11-23'
     assert o['buy'] == [dict(ticker='NEW', shares=50, est_price=20.0, est_cost=1000.0, stop_distance=2.5,
-                             est_stop=17.5, buy_day='2026-11-23', sell_day='2026-12-03', overdue=False, trade_id=1)]
+                             est_stop=17.5, buy_day='2026-11-23', sell_day='2026-12-03', overdue=False, trade_id=1,
+                             found_day='2026-11-20')]
     # 12 Kas girişi: 12,13,16,17,18,19,20,23 → 8. seans bugün → kapanışta SAT
     assert [(r['ticker'], r['sell_day']) for r in o['sell']] == [('TODAY', '2026-11-23')]
     # 13 Kas girişi → 8. seans 24 Kas (TUT); 20 Kas girişi → 2 Ara (TUT; 26 Kas Şükran Günü tatil)
@@ -263,13 +264,46 @@ def test_midas_orders_grw_buy_sell_hold():
     o = build_orders(rows, _d(2026, 11, 23), 10000.0)                     # varsayılan plan: GRW
     assert (o['strategy'], o['max_stop_pct'], o['risk_pct'], o['sma']) == ('GRW', 8.0, 1.0, 50)
     assert o['buy'] == [dict(ticker='NEW', shares=25, est_price=50.0, est_cost=1250.0, buy_day='2026-11-23',
-                             overdue=False, trade_id=1, signal_low=44.0, est_stop=46.0, stop_distance=4.0,
-                             sell_day=None)]
+                             overdue=False, trade_id=1, found_day='2026-11-20', signal_low=44.0, est_stop=46.0,
+                             stop_distance=4.0, sell_day=None)]
     assert [(r['ticker'], r['sell_day']) for r in o['sell']] == [('OUT', '2026-11-23')]
     assert [(r['ticker'], r['sell_day'], r['stop']) for r in o['hold']] == [('KEEP', None, 18.4)]
     assert o['held'] == 1250 + 1200 + 1200 and o['free'] == 10000 - 3650  # H6S pozisyonu GRW hesabına girmez
     old = build_orders(rows, _d(2026, 11, 23), 10000.0, strategy="H6S")   # kapanana kadar ayrı blokta
     assert [r['ticker'] for r in old['hold']] == ['H6'] and old['hold_sessions'] == 8
+
+
+def test_midas_orders_say_why_a_stock_was_found_and_how_a_position_stands():
+    """AL satırı: hangi gün, neden bulundu (büyüme rakamları, 12 aylık getiri). TUT / SAT satırı: son fiyat,
+    kâr/zarar, kaç seanstır elde, stopa ve satış çizgisine (50 günlük ortalama) uzaklık."""
+    import json as _json
+    from datetime import date as _d
+    from api.routers.orders import build_orders
+    state = dict(version=1, bars=9, sma=21.0, processed={"2026-11-19": "x", "2026-11-20": "y"})
+    rows = [dict(id=1, ticker='NEW', status='PENDING', strategy='GRW', entry_date='2026-11-20 16:40',
+                 signal_price=50.0, entry_price=50.0, position_size=25, initial_stop=44.0, stop_loss=46.0),
+            dict(id=3, ticker='KEEP', status='OPEN', strategy='GRW', entry_date='2026-11-10T14:30:00Z',
+                 entry_price=20.0, position_size=60, stop_loss=18.4, current_price=23.0,
+                 execution_state=_json.dumps(state)),
+            dict(id=5, ticker='BARE', status='OPEN', strategy='GRW', entry_date='2026-11-20T14:30:00Z',
+                 entry_price=10.0, position_size=10, stop_loss=9.5),
+            dict(id=6, ticker='JMP', status='PENDING', strategy='THR', entry_date='2026-11-20 16:40',
+                 signal_price=30.0, entry_price=30.0, position_size=66, initial_stop=28.5, stop_loss=28.5)]
+    growth = dict(known=True, ok=True, sales_growth_pct=41.5, quarter_end="2026-09-30")
+    scans = {"2026-11-20": dict(asof="2026-11-20", tickers=[dict(ticker="NEW", ret_12m=1.5, growth=growth)],
+                                wide=[dict(ticker="JMP", kind="THR", ret_12m=0.7, growth=growth)]),
+             "2026-11-09": dict(asof="2026-11-09", tickers=[dict(ticker="KEEP", ret_12m=0.3)])}
+    o = build_orders(rows, _d(2026, 11, 23), 10000.0, scans=scans)
+    (buy,) = o["buy"]
+    assert (buy["found_day"], buy["ret_12m"], buy["growth"]) == ("2026-11-20", 1.5, growth)
+    keep, bare = (next(r for r in o["hold"] if r["ticker"] == t) for t in ("KEEP", "BARE"))
+    assert (keep["last_price"], keep["pnl_pct"], keep["pnl_usd"], keep["sessions"]) == (23.0, 15.0, 180.0, 9)
+    assert (keep["price_day"], keep["to_stop_pct"], keep["sma_level"], keep["to_sma_pct"]) == ("2026-11-20", 20.0, 21.0, 8.7)
+    assert (keep["found_day"], keep["ret_12m"]) == ("2026-11-09", 0.3)               # alıştan önceki seans = sinyal günü
+    assert "last_price" not in bare and "sessions" not in bare and bare["found_day"] == "2026-11-19"
+    (jmp,) = build_orders(rows, _d(2026, 11, 23), 10000.0, strategy="THR", scans=scans)["buy"]
+    assert (jmp["found_day"], jmp["ret_12m"]) == ("2026-11-20", 0.7)                 # sıçrama hesabı: wide listesinden
+    assert "ret_12m" not in build_orders(rows, _d(2026, 11, 23), 10000.0)["buy"][0]  # günlük yoksa yalnız tarih
 
 
 def test_midas_orders_grw_half_risk_after_two_losses():
