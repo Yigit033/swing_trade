@@ -191,9 +191,9 @@ def test_synthetic_series_trigger_the_real_rule_functions():
 def _finviz(monkeypatch, caps, seen=None):
     from swing_trader.small_cap import universe
 
-    def query(self, filters, name):
+    def query(self, filters, name, split=False):
         if seen is not None:
-            seen.append(dict(filters))
+            seen.append(dict(filters, _split=split) if split else dict(filters))
         return pd.DataFrame({"Ticker": list(caps), "Market Cap": list(caps.values())})
     monkeypatch.setattr(universe.SmallCapUniverse, "_run_finviz_query", query)
 
@@ -233,7 +233,7 @@ def test_pullback_scan_finds_reversals_in_big_and_small_companies_only(monkeypat
 def test_pullback_scan_reports_a_failed_query_instead_of_an_empty_day(monkeypatch):
     from swing_trader.small_cap import universe
 
-    def boom(self, filters, name):
+    def boom(self, filters, name, split=False):
         self._last_query_errors.append("PBK: timeout")
         return pd.DataFrame()
     monkeypatch.setattr(universe.SmallCapUniverse, "_run_finviz_query", boom)
@@ -384,6 +384,90 @@ def test_pullbacks_defer_when_sec_is_unreachable_and_both_rules_wait_when_time_i
     assert out["DIP"]["added"] == 1 and L2.trades("DIP")[0]["late_decision"] == 0
     L2.set_meta("params_dip_sha256", "x")
     assert _run(L2, src2, 2025, 6, 17)["DIP"]["error"] == "DIP_PARAMS_CHANGED_WITHOUT_PREREGISTRATION"
+
+
+# ── Yedek koşu: temiz adımı yeniden koşma ───────────────────────────────────
+
+class _Counting(FakeSrc):
+    """Hangi adımın sorgusu kaç kez atıldı?"""
+    def __init__(self):
+        super().__init__()
+        self.n = dict(vce=0, grw=0, dip=0, pbk=0)
+        self.pbk_down = False
+
+    def live_vce_hits(self, asof):
+        self.n["vce"] += 1
+        return super().live_vce_hits(asof)
+
+    def grw_hits(self, asof):
+        self.n["grw"] += 1
+        return super().grw_hits(asof)
+
+    def dip_hits(self, asof, caps, caps_day):
+        self.n["dip"] += 1
+        return super().dip_hits(asof, caps, caps_day)
+
+    def pbk_hits(self, asof, have=None):
+        self.n["pbk"] += 1
+        if self.pbk_down:
+            return dict(hits=[], stats=dict(candidates=0, error="UNIVERSE_UNAVAILABLE"))
+        return super().pbk_hits(asof, have)
+
+
+def test_backup_run_redoes_only_the_steps_that_did_not_finish_cleanly(tmp_path):
+    """2026-12-07: iki yeni kural eksik diye yeniden koşan yedek, temiz bitmiş GRW ailesini de yeniden sorguladı;
+    geç sorgu düştü ve temiz kaydın yerine "evren alınamadı" yazıldı. Yedek koşu yalnız eksiği tamamlamalı."""
+    L, src = _ledger(tmp_path), _Counting()
+    src.grw = {ASOF: [dict(ticker="ABC", cap=5e9, close=21.0, low=20.5, dv20=3e7, key=0.5)]}
+    src.growth = {"ABC": OK}
+    src.dip = {ASOF: [_dip("XYZ", 3.0)]}
+    src.pbk_down = True
+    out = _run(L, src, 2025, 6, 16)                                         # ilk koşu: PBK'nın sorgusu düştü
+    assert out["PBK"]["deferred"] == "UNIVERSE_UNAVAILABLE" and src.n == dict(vce=1, grw=1, dip=1, pbk=1)
+    first = {k: dict(out[k]) for k in ("H6", "GRW", "GRWA", "SML", "THR", "DIP", "MOM")}
+    src.pbk_down = False
+    src.pbk = {ASOF: [_pbk("ABC", 0.9)]}
+    out = _run(L, src, 2025, 6, 16, hour=8, if_needed=True)                 # yedek: yalnız PBK koşar
+    assert src.n == dict(vce=1, grw=1, dip=1, pbk=2)
+    for k, v in first.items():
+        assert out[k] == dict(v, kept=True), k
+    assert "kept" not in out["PBK"] and not out["PBK"].get("deferred") and len(L.trades("PBK")) == 1
+    assert not [i for i in runner.run_health(L, now=datetime(2025, 6, 16, 8, 5, tzinfo=NY))["issues"]
+                if i.split(":")[0] in runner.KEEP_STEPS]
+    out = _run(L, src, 2025, 6, 16, hour=8, if_needed=True)                 # artık tam: sonraki yedek hiçbir şey yapmaz
+    assert out["skipped"] == "ALREADY_COMPLETE" and src.n == dict(vce=1, grw=1, dip=1, pbk=2)
+    assert L.get_meta("last_run")["GRW"]["kept"]                            # taşınan sonuç temiz kayıt olarak kaldı
+    out = _run(L, src, 2025, 6, 16, hour=9)                                 # elle tetikleme: her adım baştan
+    assert "kept" not in out["GRW"] and src.n == dict(vce=2, grw=2, dip=2, pbk=3)
+    out = _run(L, src, 2025, 6, 17, if_needed=True)                         # yeni seans: hiçbir şey taşınmaz
+    assert "kept" not in out["GRW"] and "kept" not in out["DIP"] and src.n == dict(vce=3, grw=3, dip=3, pbk=4)
+
+
+def test_backup_run_redoes_the_whole_group_that_shares_one_query(tmp_path):
+    """GRW, GRWA, SML ve THR tek sorguyu paylaşır: biri temiz değilse dördü de yeniden koşar (kayıtlar idempotent)."""
+    L, src = _ledger(tmp_path), _Counting()
+    _run(L, src, 2025, 6, 16)
+    lr = L.get_meta("last_run")
+    lr["THR"] = dict(deferred="SEC_UNAVAILABLE")
+    L.set_meta("last_run", lr)
+    out = _run(L, src, 2025, 6, 16, hour=8, if_needed=True)
+    assert src.n["grw"] == 2 and "kept" not in out["GRW"] and "kept" not in out["THR"] and out["DIP"]["kept"]
+    assert runner._clean_steps(dict(lr, error="PARAMS_CHANGED_WITHOUT_PREREGISTRATION")) == {}
+
+
+def test_late_queries_are_split_up_front(monkeypatch):
+    """Geç sorgular 1000 satırı aşar (2026-12-07: 1.120 ve 1.040) → Finviz'in satır sınırına takılmasın diye bölünür."""
+    seen = []
+    _finviz(monkeypatch, {}, seen)
+    monkeypatch.setattr(s, "finviz_is_late", lambda asof, now=None: True)
+    s.pbk_hits(date(2026, 12, 4))
+    s.grw_hits(date(2026, 12, 4))
+    assert [f.get("_split") for f in seen] == [True, True] and "Change" not in seen[0] and "Change" not in seen[1]
+    seen.clear()
+    monkeypatch.setattr(s, "finviz_is_late", lambda asof, now=None: False)
+    s.pbk_hits(date(2026, 12, 4))
+    s.grw_hits(date(2026, 12, 4))
+    assert ["_split" in f for f in seen] == [False, False] and seen[0] == s.PBK_FINVIZ_FILTERS
 
 
 # ── Ekran için API yardımcıları ─────────────────────────────────────────────

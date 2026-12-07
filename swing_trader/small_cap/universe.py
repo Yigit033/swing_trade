@@ -41,6 +41,40 @@ logger = logging.getLogger(__name__)
 FINVIZ_MIN_AVG_VOLUME_SMALL = "Over 300K"
 FINVIZ_MIN_AVG_VOLUME_MID = "Over 500K"
 
+# ── Finviz'in 1000 satır sınırı ──────────────────────────────────────────
+# Finviz, giriş yapmamış istemciye bir sorgunun yalnız İLK 1000 satırını verir: 50. sayfa (r=981) gelir, 51. sayfa
+# (r=1001) Cloudflare 403 ile döner. 2026-12-07 ölçümü (aynı sorgu, tek tek istek): sayfa 50 → 1,1 sn'de geldi;
+# sayfa 51 ve 56 → 5 yeniden deneme (62 sn) + 403. IP engeli DEĞİL: aynı koşuda engelden hemen sonra 44 sayfalık
+# başka bir sorgu geçti. Kütüphane 51. sayfada hata fırlatır, ilk 1000 satır da gider → 1000'i aşan her sorgu
+# "evren alınamadı" olur (o gün: geç kalan GRW sorgusu 1.120 satır, geç PBK sorgusu 1.040 satır → ikisi de düştü).
+# Çözüm (``_finviz_rows``): sorgu 1000 satırla sınırlanır (51. sayfa hiç istenmez); sınır dolduysa sorgu AYRIK
+# parçalara bölünür (piyasa değeri bantları; bant da doluysa sektörler) ve birleştirilir. Sessiz kırpma yok:
+# bölünemeyen ve hâlâ dolu gelen parça hatadır.
+FINVIZ_MAX_ROWS = 1000
+# Finviz'in kendi tanımlarıyla tam örtüşen (boşluksuz, ayrık) bantlar.
+FINVIZ_CAP_SPLITS = {
+    "+Micro (over $50mln)": ("Micro ($50mln to $300mln)", "+Small (over $300mln)"),
+    "+Small (over $300mln)": ("Small ($300mln to $2bln)", "Mid ($2bln to $10bln)", "+Large (over $10bln)"),
+    "+Mid (over $2bln)": ("Mid ($2bln to $10bln)", "+Large (over $10bln)"),
+    "+Large (over $10bln)": ("Large ($10bln to $200bln)", "Mega ($200bln and more)"),
+}
+FINVIZ_SECTORS = ("Basic Materials", "Communication Services", "Consumer Cyclical", "Consumer Defensive", "Energy",
+                  "Financial", "Healthcare", "Industrials", "Real Estate", "Technology", "Utilities")
+
+
+def finviz_query_parts(filters: Dict) -> Optional[List[Dict]]:
+    """Bir sorguyu, birleşimi kendisine eşit ayrık alt sorgulara böl (bölünemiyorsa None).
+
+    Önce piyasa değeri bandı (``FINVIZ_CAP_SPLITS``); bant zaten darsa sektör (Finviz her hisseye tek sektör verir).
+    """
+    bands = FINVIZ_CAP_SPLITS.get(filters.get("Market Cap."))
+    if bands:
+        return [dict(filters, **{"Market Cap.": b}) for b in bands]
+    if filters.get("Sector", "Any") == "Any":
+        return [dict(filters, Sector=s) for s in FINVIZ_SECTORS]
+    return None
+
+
 _TICKER_SAFE_OVERVIEW_CLS = None
 _LEGACY_OVERVIEW_CLS = None
 _TICKER_RE = re.compile(r"^[A-Z][A-Z0-9.\-]{0,9}$")
@@ -228,16 +262,44 @@ class SmallCapUniverse:
         except Exception:
             return 0.0
 
-    def _run_finviz_query(self, filters_dict: Dict, label: str) -> pd.DataFrame:
+    def _finviz_rows(self, filters_dict: Dict, label: str, split: bool = False) -> pd.DataFrame:
+        """Sorgunun TÜM satırları; Finviz'in 1000 satır sınırı dolarsa ayrık parçalara bölüp birleştirir.
+
+        ``split=True``: sonucun büyük olduğu baştan biliniyor (ör. geç kalan tarama) → bölünmemiş sorgu hiç
+        atılmaz (50 sayfa boşa gitmez). Hata fırlatır (yakalayan: ``_run_finviz_query``).
+        """
+        if not split:
+            foverview = _ticker_safe_overview_cls()()
+            foverview.set_filter(filters_dict=filters_dict)
+            df = foverview.screener_view(verbose=0, limit=FINVIZ_MAX_ROWS)
+            if df is None or len(df) == 0:
+                return pd.DataFrame()
+            if len(df) < FINVIZ_MAX_ROWS:
+                return df
+            logger.info(f"  [{label}] hit the {FINVIZ_MAX_ROWS}-row cap — splitting the query")
+        parts = finviz_query_parts(filters_dict)
+        if not parts:
+            raise ValueError(f"more than {FINVIZ_MAX_ROWS} rows and the query cannot be split further "
+                             "— the result would be incomplete")
+        frames = []
+        for part in parts:
+            changed = next(v for k, v in part.items() if filters_dict.get(k) != v)
+            sub = self._finviz_rows(part, f"{label} / {changed}")
+            if len(sub) > 0:
+                frames.append(sub)
+        if not frames:
+            return pd.DataFrame()
+        return pd.concat(frames, ignore_index=True).drop_duplicates(subset="Ticker", keep="first")
+
+    def _run_finviz_query(self, filters_dict: Dict, label: str, split: bool = False) -> pd.DataFrame:
         """Run a single Finviz screener query and return DataFrame.
 
         Hata (ağ / ayrıştırma) ``_last_query_errors``'a yazılır: "0 sonuç" (sakin piyasa) ile
         "sorgu çöktü" ayrı şeyler — ikincisi tarama durdurma kararına girer.
+        ``split``: bkz. ``_finviz_rows`` (1000 satır sınırı).
         """
         try:
-            foverview = _ticker_safe_overview_cls()()
-            foverview.set_filter(filters_dict=filters_dict)
-            df = foverview.screener_view(verbose=0)
+            df = self._finviz_rows(filters_dict, label, split=split)
 
             if df is None or len(df) == 0:
                 logger.info(f"  [{label}] returned 0 results")

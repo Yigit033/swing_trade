@@ -990,6 +990,24 @@ def _run_issues(lr: Dict) -> List[str]:
     return issues
 
 
+# Yalnız karar günü ``asof`` olan adımlar. H4 (kendi birikim takvimi), okuma notu, güncelleme ve rapor her koşuda koşar.
+KEEP_STEPS = ("H6", "H6S", "H6SR", "H5", "MOM", "GRW", "GRWA", "SML", "THR", "DIP", "PBK")
+
+
+def _clean_steps(prev: Dict) -> Dict[str, Dict]:
+    """Önceki koşunun (aynı seans) hatasız ve ertelenmemiş adımları — yedek koşu bunları yeniden koşmaz.
+
+    "Temiz" tanımı sağlık kontrolüyle aynı (``_run_issues``): yedek koşu yalnız eksik / hatalı / ertelenmiş adımı
+    tamamlar. Neden: (1) süre bütçesiyle ertelenen adım, her şeyi baştan koşan yedekte yine sığmazdı;
+    (2) 2026-12-07: iki yeni kural eksik diye yeniden koşan yedek, cuma akşamı temiz bitmiş GRW ailesini de
+    yeniden sorguladı, geç sorgu Finviz'in satır sınırına takıldı ve temiz kaydın yerine "evren alınamadı" yazdı.
+    """
+    if not isinstance(prev, dict) or prev.get("error"):
+        return {}
+    bad = {i.split(":")[0] for i in _run_issues(prev)}
+    return {k: prev[k] for k in KEEP_STEPS if isinstance(prev.get(k), dict) and k not in bad}
+
+
 def run_health(ledger: ShadowLedger, now: Optional[datetime] = None) -> Dict:
     """Gölge koşusunun sağlığı — sayfadaki uyarı ve yedek tetikleyicilerin "gerekirse koş" kararı.
 
@@ -1029,7 +1047,9 @@ def run_health(ledger: ShadowLedger, now: Optional[datetime] = None) -> Dict:
 def run_shadow_daily(now: Optional[datetime] = None, ledger: Optional[ShadowLedger] = None,
                      src=None, time_budget_s: int = 780, if_needed: bool = False) -> Dict:
     """Günlük gölge koşusu. ``if_needed=True`` (yedek tetikleyiciler): en yeni seans için tam ve
-    temiz bir koşu zaten varsa hiçbir şey yapmadan döner — ``last_run`` o gerçek koşu olarak kalır."""
+    temiz bir koşu zaten varsa hiçbir şey yapmadan döner — ``last_run`` o gerçek koşu olarak kalır.
+    Koşu eksikse yalnız eksik / hatalı / ertelenmiş adımları koşar; aynı seansta temiz bitmiş adımın
+    sonucu ``kept=True`` ile aynen taşınır (``_clean_steps``). Elle tetikleme her adımı baştan koşar."""
     if src is None:
         from . import sources as src
     ledger = ledger or ShadowLedger()
@@ -1049,6 +1069,16 @@ def run_shadow_daily(now: Optional[datetime] = None, ledger: Optional[ShadowLedg
     # decided_at = bu koşunun zamanı; first_decided_at = bu seans için ilk koşunun zamanı (yedek koşu ezmez)
     out: Dict = dict(asof=asof.isoformat(), decided_at=_utc_iso(now), first_decided_at=first or _utc_iso(now),
                      params_sha256=rules.PARAMS_SHA256)
+    keep = _clean_steps(prev) if (if_needed and prev.get("asof") == asof.isoformat()) else {}
+
+    def kept(*names: str) -> bool:
+        """Bu adımların hepsi bu seansta zaten temiz bittiyse sonuçlarını taşı (yeniden sorgu / indirme yok)."""
+        if not all(n in keep for n in names):
+            return False
+        for n in names:
+            out[n] = dict(keep[n], kept=True)
+        return True
+
     if ledger.get_meta("params_sha256") != rules.PARAMS_SHA256:
         # Kurallar ön kayıttan saptıysa yeni sinyal ÜRETME (yalnız açıkları güncelle).
         out["error"] = "PARAMS_CHANGED_WITHOUT_PREREGISTRATION"
@@ -1061,12 +1091,13 @@ def run_shadow_daily(now: Optional[datetime] = None, ledger: Optional[ShadowLedg
             out["universe_error"] = str(e)
             universe = None
     vce = None
-    try:                                  # H6 kendi kilidiyle; aday evrenine (CANDIDATE) muhtaç değil
-        vce = src.live_vce_hits(asof)
-        out["H6"] = run_h6(ledger, src, asof, now, vce)
-    except Exception as e:
-        logger.exception("Shadow H6 failed")
-        out["H6"] = dict(error=str(e))
+    if not kept("H6", "H6S", "H6SR"):
+        try:                              # H6 kendi kilidiyle; aday evrenine (CANDIDATE) muhtaç değil
+            vce = src.live_vce_hits(asof)
+            out["H6"] = run_h6(ledger, src, asof, now, vce)
+        except Exception as e:
+            logger.exception("Shadow H6 failed")
+            out["H6"] = dict(error=str(e))
     if vce is not None:
         try:                              # aynı isabetler + küçük hisse piyasa freni (Ek J2)
             out["H6S"] = run_h6s(ledger, src, asof, now, vce)
@@ -1078,43 +1109,50 @@ def run_shadow_daily(now: Optional[datetime] = None, ledger: Optional[ShadowLedg
         except Exception as e:
             logger.exception("Shadow H6SR failed")
             out["H6SR"] = dict(error=str(e))
+    h5_kept = kept("H5")
     if universe:
         for name, fn in (("H5", lambda: run_h5(ledger, src, universe, asof, now)),
                          ("H4", lambda: run_h4(ledger, src, universe, today_et, now, deadline=deadline))):
+            if name == "H5" and h5_kept:
+                continue
             try:
                 out[name] = fn()
             except Exception as e:
                 logger.exception("Shadow %s failed", name)
                 out[name] = dict(error=str(e))
-    try:                                  # Ek U: aylık lider rotasyonu (yalnız ay sonu seansı için karar)
-        out["MOM"] = run_mom(ledger, src, asof, now)
-    except Exception as e:
-        logger.exception("Shadow MOM failed")
-        out["MOM"] = dict(error=str(e))
-    grw_res = None
-    try:                                  # Ek W: büyüme + kırılım (havuz G, SEC büyüme verisi, SPY rejimi)
-        grw_res = src.grw_hits(asof)      # tek sorgu: GRW ve rakibi GRWA aynı kırılımları kullanır
-        out["GRW"] = run_grw(ledger, src, asof, now, res=grw_res)
-    except Exception as e:
-        logger.exception("Shadow GRW failed")
-        out["GRW"] = dict(error=str(e))
-    try:                                  # Ek AE: aynı kırılımlar, piyasa şartı olmadan (yalnız kayıt)
-        out["GRWA"] = (run_grwa(ledger, src, asof, now, res=grw_res) if grw_res is not None
-                       else dict(error="GRW_HITS_UNAVAILABLE"))
-    except Exception as e:
-        logger.exception("Shadow GRWA failed")
-        out["GRWA"] = dict(error=str(e))
-    try:                                  # Ek AF: aynı sorgudan küçük şirket kırılımı + hacimli sıçrama (yalnız kayıt)
-        out.update(run_wide(ledger, src, asof, now, grw_res) if grw_res is not None
-                   else {k: dict(error="GRW_HITS_UNAVAILABLE") for k, _ in WIDE_KINDS})
-    except Exception as e:
-        logger.exception("Shadow wide failed")
-        out.update({k: dict(error=str(e)) for k, _ in WIDE_KINDS})
+    if not kept("MOM"):
+        try:                              # Ek U: aylık lider rotasyonu (yalnız ay sonu seansı için karar)
+            out["MOM"] = run_mom(ledger, src, asof, now)
+        except Exception as e:
+            logger.exception("Shadow MOM failed")
+            out["MOM"] = dict(error=str(e))
+    if not kept("GRW", "GRWA", *(k for k, _ in WIDE_KINDS)):   # dördü tek sorguyu paylaşır: ya hepsi taşınır ya hepsi koşar
+        grw_res = None
+        try:                              # Ek W: büyüme + kırılım (havuz G, SEC büyüme verisi, SPY rejimi)
+            grw_res = src.grw_hits(asof)  # tek sorgu: GRW ve rakibi GRWA aynı kırılımları kullanır
+            out["GRW"] = run_grw(ledger, src, asof, now, res=grw_res)
+        except Exception as e:
+            logger.exception("Shadow GRW failed")
+            out["GRW"] = dict(error=str(e))
+        try:                              # Ek AE: aynı kırılımlar, piyasa şartı olmadan (yalnız kayıt)
+            out["GRWA"] = (run_grwa(ledger, src, asof, now, res=grw_res) if grw_res is not None
+                           else dict(error="GRW_HITS_UNAVAILABLE"))
+        except Exception as e:
+            logger.exception("Shadow GRWA failed")
+            out["GRWA"] = dict(error=str(e))
+        try:                              # Ek AF: aynı sorgudan küçük şirket kırılımı + hacimli sıçrama (yalnız kayıt)
+            out.update(run_wide(ledger, src, asof, now, grw_res) if grw_res is not None
+                       else {k: dict(error="GRW_HITS_UNAVAILABLE") for k, _ in WIDE_KINDS})
+        except Exception as e:
+            logger.exception("Shadow wide failed")
+            out.update({k: dict(error=str(e)) for k, _ in WIDE_KINDS})
     # Ek AH: zayıflığı alan iki kural. Kendi sorguları ve indirmeleri var → süre bütçesi yetmiyorsa ertelenir
     # (sağlık "eksik" → yedek tetikleyici açılıştan önce tamamlar); diğer kuralların zamanlaması değişmez.
     weak_bars: Dict = {}
     for name, need, fn in (("DIP", DIP_STEP_BUDGET_S, lambda: run_dip(ledger, src, asof, now)),
                            ("PBK", PBK_STEP_BUDGET_S, lambda: run_pbk(ledger, src, asof, now, weak_bars))):
+        if kept(name):
+            continue
         t0 = _time.monotonic()
         if t0 + need > deadline:
             out[name] = dict(deferred="TIME_BUDGET")

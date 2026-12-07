@@ -119,7 +119,7 @@ class _FakeOverview:
     def set_filter(self, filters_dict):
         pass
 
-    def screener_view(self, verbose=0):
+    def screener_view(self, verbose=0, limit=None):
         r = _FakeOverview.frames.pop(0)
         if isinstance(r, Exception):
             raise r
@@ -164,3 +164,88 @@ def test_all_queries_silently_empty_is_also_a_failure(monkeypatch):
     prov = _provider(monkeypatch, [pd.DataFrame()] * 4)
     prov.get_universe(use_finviz=True)
     assert prov.last_universe_source == "static_fallback" and prov._last_query_errors == []
+
+
+# ── Finviz'in 1000 satır sınırı (2026-12-07) ────────────────────────────────
+
+_BANDS = {"Small ($300mln to $2bln)": "S", "Mid ($2bln to $10bln)": "M", "Large ($10bln to $200bln)": "L",
+          "Mega ($200bln and more)": "G", "+Large (over $10bln)": "LG", "+Mid (over $2bln)": "MLG",
+          "+Small (over $300mln)": "SMLG", "Any": "SMLG"}
+
+
+class _CappedFinviz:
+    """Finviz gibi davranır: sorgu kaç hisse tutarsa tutsun en çok ``limit`` satır verir (ticker sırasıyla)."""
+    stocks = []            # (ticker, bant harfi, sektör)
+    calls = []
+
+    def set_filter(self, filters_dict):
+        self.f = dict(filters_dict)
+
+    def screener_view(self, verbose=0, limit=None):
+        _CappedFinviz.calls.append(dict(self.f))
+        assert limit == U.FINVIZ_MAX_ROWS                      # 51. sayfa (1001. satır) hiç istenmemeli
+        band, sector = _BANDS[self.f.get("Market Cap.", "Any")], self.f.get("Sector", "Any")
+        rows = sorted(t for t, b, sec in _CappedFinviz.stocks if b in band and sector in ("Any", sec))[:limit]
+        return pd.DataFrame({"Ticker": rows, "Market Cap": ["1.0B"] * len(rows)})
+
+
+def _capped(monkeypatch, counts):
+    """counts: {(bant harfi, sektör): hisse sayısı}"""
+    from swing_trader.small_cap.settings_config import SmallCapSettings
+    stocks, i = [], 0
+    for (band, sector), n in counts.items():
+        for _ in range(n):
+            stocks.append((f"T{i:04d}", band, sector))
+            i += 1
+    _CappedFinviz.stocks, _CappedFinviz.calls = stocks, []
+    monkeypatch.setattr(U, "_ticker_safe_overview_cls", lambda: _CappedFinviz)
+    prov = U.SmallCapUniverse(settings=SmallCapSettings())
+    prov._last_query_errors = []
+    return prov
+
+
+WIDE = {"Market Cap.": "+Small (over $300mln)", "Price": "Over $10"}
+
+
+def test_split_tables_use_real_finviz_options_and_cover_the_whole_range():
+    from finvizfinance.constants import filter_dict
+    caps, sectors = filter_dict["Market Cap."]["option"], filter_dict["Sector"]["option"]
+    for whole, parts in U.FINVIZ_CAP_SPLITS.items():
+        assert whole in caps and all(p in caps for p in parts)
+        assert whole in _BANDS or whole == "+Micro (over $50mln)"
+    for whole in ("+Small (over $300mln)", "+Mid (over $2bln)", "+Large (over $10bln)"):      # boşluksuz ve ayrık
+        letters = "".join(_BANDS[p] for p in U.FINVIZ_CAP_SPLITS[whole])
+        assert sorted(letters) == sorted(_BANDS[whole]) and len(set(letters)) == len(letters)
+    assert set(U.FINVIZ_SECTORS) == set(sectors) - {"Any"}
+
+
+def test_small_query_is_one_request_and_is_never_split(monkeypatch):
+    prov = _capped(monkeypatch, {("S", "Energy"): 120, ("M", "Technology"): 100})
+    df = prov._run_finviz_query(dict(WIDE), "Q")
+    assert len(df) == 220 and len(_CappedFinviz.calls) == 1 and prov._last_query_errors == []
+
+
+def test_query_over_the_row_cap_is_split_by_company_size_and_nothing_is_lost(monkeypatch):
+    """2026-12-07 gerçeği: geç GRW sorgusu 1.120 satır → 1000'den sonrası Finviz'de engelli, sorgu bütünüyle düşüyordu."""
+    prov = _capped(monkeypatch, {("S", "Energy"): 400, ("M", "Technology"): 420, ("L", "Financial"): 250, ("G", "Technology"): 50})
+    df = prov._run_finviz_query(dict(WIDE), "Q")
+    assert len(df) == 1120 and df["Ticker"].is_unique and prov._last_query_errors == []
+    assert [c["Market Cap."] for c in _CappedFinviz.calls] == ["+Small (over $300mln)", *U.FINVIZ_CAP_SPLITS["+Small (over $300mln)"]]
+    _CappedFinviz.calls.clear()
+    df = prov._run_finviz_query(dict(WIDE), "Q", split=True)               # büyük olduğu biliniyorsa bölünmemiş sorgu atılmaz
+    assert len(df) == 1120 and [c["Market Cap."] for c in _CappedFinviz.calls] == list(U.FINVIZ_CAP_SPLITS["+Small (over $300mln)"])
+
+
+def test_a_full_size_band_is_split_again_and_then_by_sector(monkeypatch):
+    prov = _capped(monkeypatch, {("L", "Financial"): 700, ("L", "Technology"): 600, ("G", "Technology"): 60, ("S", "Energy"): 10})
+    df = prov._run_finviz_query(dict(WIDE), "Q", split=True)
+    assert len(df) == 1370 and df["Ticker"].is_unique and prov._last_query_errors == []
+    sectors = [c["Sector"] for c in _CappedFinviz.calls if "Sector" in c]
+    assert sectors == list(U.FINVIZ_SECTORS) and {c["Market Cap."] for c in _CappedFinviz.calls if "Sector" in c} == {"Large ($10bln to $200bln)"}
+
+
+def test_a_query_that_cannot_be_split_is_an_error_not_a_silently_cut_list(monkeypatch):
+    prov = _capped(monkeypatch, {("S", "Energy"): 1200})
+    df = prov._run_finviz_query(dict(WIDE), "Q")
+    assert df.empty and len(prov._last_query_errors) == 1 and "incomplete" in prov._last_query_errors[0]
+

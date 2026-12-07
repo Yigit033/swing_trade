@@ -568,7 +568,7 @@ def test_nightly_query_splits_breakouts_into_main_rule_small_company_and_thrust(
     data = dict(BIGV=bars(50.0, 1e6), SMLV=bars(20.0, 4e5), SMLT=bars(20.0, 4e5), BIGT=bars(50.0, 1e6),
                 TINY=bars(20.0, 4e5), FLAT=bars(50.0, 1e6), THIN=bars(12.0, 3.5e5))
     caps = dict(BIGV="5.0B", SMLV="600.0M", SMLT="700.0M", BIGT="3.0B", TINY="250.0M", FLAT="9.0B", THIN="500.0M")
-    monkeypatch.setattr(universe.SmallCapUniverse, "_run_finviz_query", lambda self, f, name: pd.DataFrame(
+    monkeypatch.setattr(universe.SmallCapUniverse, "_run_finviz_query", lambda self, f, name, split=False: pd.DataFrame(
         {"Ticker": list(caps), "Market Cap": list(caps.values())}))
     monkeypatch.setattr(fetcher.DataFetcher, "fetch_multiple_stocks_batch",
                         lambda self, tickers, period="6mo": {t: data[t] for t in tickers})
@@ -603,7 +603,7 @@ def test_scan_detail_says_which_breakout_condition_failed_and_flags_missing_pric
     def bars(d):
         return pd.DataFrame(dict(Date=d, Open=50.0, High=50.5, Low=49.5, Close=50.0, Volume=1e6))
     data = dict(FLAT=bars(days), OLD=bars(pd.bdate_range(end="2026-12-02", periods=130)), NEWCO=bars(days).tail(30))
-    monkeypatch.setattr(universe.SmallCapUniverse, "_run_finviz_query", lambda self, f, name: pd.DataFrame(
+    monkeypatch.setattr(universe.SmallCapUniverse, "_run_finviz_query", lambda self, f, name, split=False: pd.DataFrame(
         {"Ticker": ["FLAT", "OLD", "NEWCO", "GONE"], "Market Cap": ["9.0B", "2.0B", "3.0B", "700.0M"]}))
     monkeypatch.setattr(fetcher.DataFetcher, "fetch_multiple_stocks_batch",
                         lambda self, tickers, period="6mo": {t: data[t] for t in tickers if t in data})

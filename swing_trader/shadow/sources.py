@@ -316,7 +316,8 @@ def mom_universe() -> Dict[str, float]:
     from ..small_cap.universe import SmallCapUniverse
 
     u = SmallCapUniverse()
-    df = u._run_finviz_query(dict(MOM_FINVIZ_FILTERS), "MOM LARGE CAP")
+    # split: ~870 satır (2026-12) Finviz'in 1000 satır sınırına yakın → baştan iki banda bölünür (aynı sayfa sayısı)
+    df = u._run_finviz_query(dict(MOM_FINVIZ_FILTERS), "MOM LARGE CAP", split=True)
     if df is None or len(df) == 0 or "Market Cap" not in df.columns:
         return {}
     out: Dict[str, float] = {}
@@ -432,9 +433,11 @@ def grw_hits(asof: date) -> Dict:
     u = SmallCapUniverse()
     u._last_query_errors = []
     filters = grw_finviz_filters(asof)
-    df = u._run_finviz_query(filters, "GRW BREAKOUT")
+    late = len(filters) < len(GRW_FINVIZ_FILTERS)
+    # Geç sorgu 1000 satırı aşar (2026-12-07: 1.120) → Finviz'in satır sınırına takılmaması için baştan bölünür
+    df = u._run_finviz_query(filters, "GRW BREAKOUT", split=late)
     stats = dict(candidates=0, fetched=0, current_bar=0, vce=0, in_pool=0)
-    if len(filters) < len(GRW_FINVIZ_FILTERS):
+    if late:
         stats["late_universe"] = True
     if u._last_query_errors:
         return dict(hits=[], wide=[], stats=dict(stats, error="UNIVERSE_UNAVAILABLE"))
@@ -556,11 +559,12 @@ def pbk_hits(asof: date, have: Optional[Dict[str, pd.DataFrame]] = None) -> Dict
     u._last_query_errors = []
     filters = dict(PBK_FINVIZ_FILTERS)
     stats: Dict = dict(candidates=0, fetched=0, current_bar=0, other_signal=0, signals=0, in_pool=0)
-    if finviz_is_late(asof):
+    late = finviz_is_late(asof)
+    if late:
         for k in PBK_FINVIZ_SAME_DAY_ONLY:
             filters.pop(k, None)
         stats["late_universe"] = True
-    df = u._run_finviz_query(filters, "PBK PULLBACK")
+    df = u._run_finviz_query(filters, "PBK PULLBACK", split=late)   # geç sorgu ~1.040 satır → baştan bölünür
     if u._last_query_errors:
         return dict(hits=[], stats=dict(stats, error="UNIVERSE_UNAVAILABLE"))
     if df is None or len(df) == 0 or "Market Cap" not in df.columns:
